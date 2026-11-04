@@ -250,11 +250,11 @@ Plans:
   4. Room-topic grammar, topic/name/message length limits, and topic↔id derivation have a single definition in `src/lib`, referenced by the adapter.
   5. Full regression is green and behavior is unchanged: `ctest --test-dir build/OSX/Debug` passes 13/13 (plus the new lib-only room-session suite) and the Flutter suite (`flutter test` in `src/app`) passes; the joined set, pushed event sequence/payloads, and error results are identical to the pre-phase baseline.
 
-**Plans:** 1/4 plans executed
+**Plans:** 2/4 plans executed
 
 Plans:
 - [x] 04.1-01-PLAN.md — Wave 1 — Lib policy predicates: `EntityStore::IsNameTooLong` (64 code points), `Messaging::IsMessageTextTooLong` (4096 bytes), `Membership::RoleAtLeast` (D-08 rank) with boundary tests
-- [ ] 04.1-02-PLAN.md — Wave 2 (depends: 04.1-01) — `src/lib/gcs_room_session.hpp/.cpp`: registry, listen-then-broadcast join, derived recompute + leave term + eviction, three permission denials
+- [x] 04.1-02-PLAN.md — Wave 2 (depends: 04.1-01) — `src/lib/gcs_room_session.hpp/.cpp`: registry, listen-then-broadcast join, derived recompute + leave term + eviction, three permission denials
 - [ ] 04.1-03-PLAN.md — Wave 3 (depends: 04.1-02) — `test/test_gcs_room_session.cpp` lib-only suite (no `gcs_ffi`) + shared key-wrap seam double; full regression
 - [ ] 04.1-04-PLAN.md — Wave 4 (depends: 04.1-03) — FFI handoff: install RoomSession at init, delegate join/send/derived/gates, delete registry globals, grammar helpers, rank/roster helpers, and name/text caps
 
@@ -362,7 +362,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 4.1 → 4.2 → 4.3 →
 | 2. Spaces & Rooms | 5/5 | Complete   | 2026-09-19 |
 | 3. Messaging | 6/6 | Complete   | 2026-09-24 |
 | 4. Membership & Invites | 23/23 | Complete   | 2026-10-21 |
-| 4.1. Room-Session Service | 1/4 | In Progress|  |
+| 4.1. Room-Session Service | 2/4 | In Progress|  |
 | 4.2. Storage & Prefix Single-Homing | 0/TBD | Not started | - |
 | 4.3. Dart Predicate Single-Homing | 0/TBD | Not started | - |
 | 4.4. Enforcement Gate | 0/TBD | Not started | - |
