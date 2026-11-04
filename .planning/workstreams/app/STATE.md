@@ -3,14 +3,14 @@ gsd_state_version: 1.0
 milestone: v1.0.1
 milestone_name: Coupling Remediation
 status: executing
-stopped_at: "Gap plan 04-23 executed: RedeemInvite/Leave reject cross-scope raw records before the authority-preserving write, TryReadRawMember documents its non-binding contract, byte-level regression green (full suite 13/13). Next: re-run /gsd:verify-work for phase 04."
-last_updated: "2026-11-03T23:00:21.384Z"
-last_activity: 2026-11-03 -- Phase 4.1 planning complete
+stopped_at: "Completed 04.1-01 (three boundary-policy predicates homed in src/lib: EntityStore name, Messaging text, Membership rank; FFI untouched, suite green). Next: 04.1-02."
+last_updated: "2026-11-04T00:12:23.134Z"
+last_activity: 2026-11-04
 progress:
   total_phases: 11
   completed_phases: 4
   total_plans: 49
-  completed_plans: 45
+  completed_plans: 46
   percent: 36
 ---
 
@@ -21,14 +21,14 @@ progress:
 See: .planning/workstreams/app/PROJECT.md (updated 2026-09-22)
 
 **Core value:** Users can create a space, invite others, and have a group conversation where an AI participant (GCS) responds to questions — all synchronized via CRDT without central servers.
-**Current focus:** Phase 04 — membership-invites
+**Current focus:** Phase 04.1 — room-session-service
 
 ## Current Position
 
-Phase: Not started (4.1 — room-session service; inserted v1.0.1 phases 4.1–4.4 precede v1.0's remaining phases 5–7)
-Plan: —
+Phase: 04.1 (room-session-service) — EXECUTING
+Plan: 2 of 4
 Status: Ready to execute
-Last activity: 2026-11-03 -- Phase 4.1 planning complete
+Last activity: 2026-11-04
 
 ## Performance Metrics
 
@@ -77,6 +77,7 @@ Last activity: 2026-11-03 -- Phase 4.1 planning complete
 | Phase 04 P21 | 12min | 3 tasks | 4 files |
 | Phase 04 P22 | 25min | 3 tasks | 3 files |
 | Phase 04 P23 | 14min | 2 tasks | 3 files |
+| Phase 04.1 P01 | 6min | 3 tasks | 9 files |
 
 ## Accumulated Context
 
@@ -178,6 +179,9 @@ Recent decisions affecting current work:
 - [Phase 04]: Wire-injected authority is excluded, not rolled back: a validly signed hostile record remains the winning raw CRDT value while both rosters omit the target and every command fails; restoring the saved creator-signed record recovers the target. A signer-bound Membership must warm its predecessor cache before the hostile publish, because a never-synced instance trusts the signed prior_role (the documented cold-start residual), while a live node's verified history rejects the lie (T-04-22-01/02/04/06)
 - [Phase 04]: The scope binding lives at the two authority-preserving call sites (RedeemInvite, Leave), not inside TryReadRawMember — a helper-level false is indistinguishable from absent and would make redeem take the fresh-record branch and succeed while reversing OnScopeCreated's write-once root (CR-01)
 - [Phase 04]: TryReadRawMember stays behavior-identical; its Doxygen now states the non-binding raw contract and names how each caller is bound, so a future raw caller cannot repeat the defect silently
+- [Phase 04.1]: Entity-name cap is 64 Unicode code points (Utf8CodePointCount), not bytes — WR-05 parity with the Dart dialog
+- [Phase 04.1]: Message-text bound is 4096 BYTES (transport-size, IN-08), deliberately not a code-point count
+- [Phase 04.1]: Membership::RoleAtLeast reuses the existing PrivilegeRank table; UNSPECIFIED role OR minimum never passes (FFI parity)
 
 ### Pending Todos
 
@@ -204,6 +208,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-10-21T17:46:17.836Z
-Stopped at: Gap plan 04-23 executed: RedeemInvite/Leave reject cross-scope raw records before the authority-preserving write, TryReadRawMember documents its non-binding contract, byte-level regression green (full suite 13/13). Next: re-run /gsd:verify-work for phase 04.
+Last session: 2026-11-04T00:12:23.124Z
+Stopped at: Completed 04.1-01 (three boundary-policy predicates homed in src/lib: EntityStore name, Messaging text, Membership rank; FFI untouched, suite green). Next: 04.1-02.
 Resume file: None

@@ -49,8 +49,8 @@ Behavior-preserving refactor from the [whole-project coupling audit](../../notes
 ### Coupling Remediation
 
 - [ ] **CPLX-01**: Joined-room state (registry dedup, re-join, D-07 listen-then-broadcast ordering, derived/explicit partition, eviction) is owned by a service in `src/lib`; `gcs_core_ffi.cpp` retains no room-topic registry globals
-- [ ] **CPLX-02**: The composed join predicate (D-02/D-02a + explicit-leave) and the send/create/update permission gates (incl. RoleAtLeast) are computed in `src/lib`; FFI arms validate arguments and delegate
-- [ ] **CPLX-03**: Topic grammar and length policies have a single home in `src/lib`
+- [x] **CPLX-02**: The composed join predicate (D-02/D-02a + explicit-leave) and the send/create/update permission gates (incl. RoleAtLeast) are computed in `src/lib`; FFI arms validate arguments and delegate
+- [x] **CPLX-03**: Topic grammar and length policies have a single home in `src/lib`
 - [ ] **CPLX-04**: `Membership::Approve` reads entity state through `EntityStore` functions; `src/lib` contains no cross-domain raw entity-key access
 - [ ] **CPLX-05**: The `"gcs/chat/"` topic prefix constant has exactly one definition in the codebase
 - [ ] **CPLX-06**: Dart capability/dormancy predicates have a single home or become computed flags pushed from C++ (the `self_address` precedent)
@@ -109,8 +109,8 @@ Which phases cover which requirements. Updated during roadmap creation.
 | MEMB-04 | Phase 4 | Complete |
 | MEMB-05 | Phase 4 | Complete |
 | CPLX-01 | Phase 4.1 | Pending |
-| CPLX-02 | Phase 4.1 | Pending |
-| CPLX-03 | Phase 4.1 | Pending |
+| CPLX-02 | Phase 4.1 | Complete |
+| CPLX-03 | Phase 4.1 | Complete |
 | CPLX-04 | Phase 4.2 | Pending |
 | CPLX-05 | Phase 4.2 | Pending |
 | CPLX-06 | Phase 4.3 | Pending |
