@@ -39,6 +39,54 @@ namespace gcs
             registrar.enabled   = true;
             return registrar;
         }
+
+        /**
+         * @brief Resolve a room's effective membership scope (D-08/P5).
+         *
+         * Nested rooms use the parent space; standalone rooms are their own
+         * scope. An empty result means the room is not in the catalog (a smoke
+         * topic has no entity record).
+         *
+         * @param[in] rooms  Snapshot of the live room records.
+         * @param[in] roomId Room id to resolve.
+         * @return The effective scope id, or an empty string when not found.
+         */
+        std::string EffectiveScopeForRoom( const std::vector<chat::RoomRecord> &rooms, const std::string &roomId )
+        {
+            for ( const chat::RoomRecord &room : rooms )
+            {
+                if ( room.id() == roomId )
+                {
+                    return room.parent_space_id().empty() ? room.id() : room.parent_space_id();
+                }
+            }
+            return {};
+        }
+
+        /**
+         * @brief Whether a scope's rank gate denies the required minimum (D-08).
+         *
+         * The ONE gate expression: a scope with no roster stays ungated (the
+         * pre-membership legacy path), otherwise the local role must be at least
+         * the minimum. Every denial routes through here so the roster test and
+         * the rank comparison exist exactly once (T-4.1-06). File-private and a
+         * free function so chat::Role never appears in the public header.
+         *
+         * @param[in] membership The roster authority.
+         * @param[in] scopeId    Space id or standalone room id.
+         * @param[in] minimum    Minimum required role.
+         * @return true when the scope has a roster and the local role is below
+         *         the minimum.
+         */
+        bool Denied( const Membership &membership, const std::string &scopeId, chat::Role minimum )
+        {
+            const auto members = membership.MembersFor( scopeId );
+            if ( !members.has_value() || members.value().member_size() == 0 )
+            {
+                return false; // pre-membership scope stays ungated
+            }
+            return !Membership::RoleAtLeast( membership.LocalRoleFor( scopeId ), minimum );
+        }
     } // namespace
 
     bool RoomSession::IsTopicTooLong( std::string_view roomTopic )
@@ -99,7 +147,6 @@ namespace gcs
                               std::vector<std::string> initiallyJoinedTopics,
                               Sink                     sink,
                               TopicRegistrar           registrar ) :
-        m_session( session ),
         m_entities( entities ),
         m_membership( membership ),
         m_sink( std::move( sink ) ),
@@ -141,7 +188,7 @@ namespace gcs
         bool            alreadyJoined = false;
         RegisteredRooms rooms;
         {
-            std::lock_guard<std::mutex> topicsLock( m_topicsMutex );
+            const std::lock_guard<std::mutex> topicsLock( m_topicsMutex );
             alreadyJoined = std::find( m_joinedTopics.begin(), m_joinedTopics.end(), roomTopic ) !=
                             m_joinedTopics.end();
             if ( !alreadyJoined )
@@ -167,14 +214,155 @@ namespace gcs
 
     std::vector<std::string> RoomSession::JoinedTopics() const
     {
-        std::lock_guard<std::mutex> topicsLock( m_topicsMutex );
+        const std::lock_guard<std::mutex> topicsLock( m_topicsMutex );
         return m_joinedTopics;
     }
 
     bool RoomSession::IsJoined( std::string_view roomTopic ) const
     {
-        const std::string           topic{ roomTopic };
-        std::lock_guard<std::mutex> topicsLock( m_topicsMutex );
+        const std::string                 topic{ roomTopic };
+        const std::lock_guard<std::mutex> topicsLock( m_topicsMutex );
         return std::find( m_joinedTopics.begin(), m_joinedTopics.end(), topic ) != m_joinedTopics.end();
+    }
+
+    RoomSession::DerivedJoinResult RoomSession::RefreshDerivedJoins()
+    {
+        // Phase 1: snapshot the derived registry under the mutex only. The joined
+        // and explicit sets are re-read under the phase-3 lock, so only the
+        // derived snapshot is needed here.
+        std::vector<std::string> derivedSnapshot;
+        {
+            const std::lock_guard<std::mutex> topicsLock( m_topicsMutex );
+            derivedSnapshot = m_derivedTopics;
+        }
+
+        // Phase 2: compute the surviving derived set and register new topics with
+        // NO service mutex held (D-35). EntityStore owns the positive terms; this
+        // filter owns only the leave term, keyed on the room's EFFECTIVE scope
+        // (T-4.1-05).
+        const std::vector<chat::RoomRecord> rooms         = m_entities.Rooms();
+        const std::vector<std::string>      derivedTopics = m_entities.DerivedJoinedTopics();
+        std::vector<std::string>            surviving;
+        for ( const std::string &topic : derivedTopics )
+        {
+            const std::string effectiveScope = EffectiveScopeForRoom( rooms, RoomIdFromTopic( topic ) );
+            if ( !effectiveScope.empty() && m_membership.HasExplicitLeave( effectiveScope ) )
+            {
+                continue; // explicitly left — not a derived join (D-02)
+            }
+            surviving.push_back( topic );
+        }
+
+        const TopicRegistrar     registrar = m_registrar;
+        DerivedJoinResult        result;
+        std::vector<std::string> registeredNow;
+        for ( const std::string &topic : surviving )
+        {
+            if ( std::find( derivedSnapshot.begin(), derivedSnapshot.end(), topic ) != derivedSnapshot.end() )
+            {
+                continue; // already derived and registered
+            }
+            if ( !registrar.listen || !registrar.listen( topic ).has_value() )
+            {
+                result.failed.push_back( topic );
+                continue;
+            }
+            if ( !registrar.broadcast || !registrar.broadcast( topic ).has_value() )
+            {
+                result.failed.push_back( topic );
+                continue;
+            }
+            registeredNow.push_back( topic );
+        }
+
+        // Phase 3: commit under the mutex only.
+        {
+            const std::lock_guard<std::mutex> topicsLock( m_topicsMutex );
+            std::vector<std::string>          stillDerived;
+            for ( const std::string &topic : surviving )
+            {
+                const bool wasDerived    = std::find( derivedSnapshot.begin(), derivedSnapshot.end(), topic ) !=
+                                           derivedSnapshot.end();
+                const bool registeredNew = std::find( registeredNow.begin(), registeredNow.end(), topic ) !=
+                                           registeredNow.end();
+                if ( !wasDerived && !registeredNew )
+                {
+                    continue; // registration failed — retried on the next refresh
+                }
+                stillDerived.push_back( topic );
+                if ( registeredNew )
+                {
+                    if ( std::find( m_joinedTopics.begin(), m_joinedTopics.end(), topic ) == m_joinedTopics.end() )
+                    {
+                        m_joinedTopics.push_back( topic );
+                    }
+                    result.registered.push_back( topic );
+                }
+            }
+
+            // Evict only topics that were derived in the phase-1 snapshot and are
+            // no longer surviving. Re-read the CURRENT explicit set inside the
+            // lock: an explicit join outranks derivation and is never revoked
+            // (WR-03). Smoke topics and explicit-only joins are never touched.
+            for ( const std::string &topic : derivedSnapshot )
+            {
+                if ( std::find( surviving.begin(), surviving.end(), topic ) != surviving.end() )
+                {
+                    continue;
+                }
+                if ( std::find( m_explicitTopics.begin(), m_explicitTopics.end(), topic ) != m_explicitTopics.end() )
+                {
+                    continue;
+                }
+                m_joinedTopics.erase( std::remove( m_joinedTopics.begin(), m_joinedTopics.end(), topic ),
+                                      m_joinedTopics.end() );
+            }
+            m_derivedTopics = std::move( stillDerived );
+        }
+        return result;
+    }
+
+    std::optional<std::string> RoomSession::SendTextDenial( std::string_view roomTopic ) const
+    {
+        const std::string roomId = RoomIdFromTopic( roomTopic );
+        if ( roomId.empty() )
+        {
+            return std::nullopt;
+        }
+        const std::vector<chat::RoomRecord> rooms          = m_entities.Rooms();
+        const std::string                   effectiveScope = EffectiveScopeForRoom( rooms, roomId );
+        if ( effectiveScope.empty() )
+        {
+            return std::nullopt; // no entity record (smoke topic) — legacy path ungated
+        }
+        if ( Denied( m_membership, effectiveScope, chat::ROLE_MEMBER ) )
+        {
+            return effectiveScope;
+        }
+        return std::nullopt;
+    }
+
+    std::optional<std::string> RoomSession::CreateRoomDenial( std::string_view parentSpaceId ) const
+    {
+        if ( parentSpaceId.empty() )
+        {
+            return std::nullopt; // standalone rooms are ungated
+        }
+        const std::string scopeId{ parentSpaceId };
+        if ( Denied( m_membership, scopeId, chat::ROLE_ADMIN ) )
+        {
+            return scopeId;
+        }
+        return std::nullopt;
+    }
+
+    std::optional<std::string> RoomSession::UpdateSpaceDenial( std::string_view spaceId ) const
+    {
+        const std::string scopeId{ spaceId };
+        if ( Denied( m_membership, scopeId, chat::ROLE_ADMIN ) )
+        {
+            return scopeId;
+        }
+        return std::nullopt;
     }
 } // namespace gcs

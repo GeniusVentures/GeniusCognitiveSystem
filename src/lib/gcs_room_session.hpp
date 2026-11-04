@@ -22,6 +22,7 @@
 #define GCS_ROOM_SESSION_HPP
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <mutex>
 #include <optional>
@@ -98,13 +99,13 @@ namespace gcs
             bool enabled; ///< false = bind to the injected CoreSession
 
             /// Default-constructs a disabled, empty seam (binds to the injected session).
-            TopicRegistrar() : listen(), broadcast(), enabled( false )
+            TopicRegistrar() : enabled( false )
             {
             }
         };
 
         /// Typed result of a JoinTopic call (the adapter maps it to its frozen error strings).
-        enum class JoinOutcome
+        enum class JoinOutcome : std::uint8_t
         {
             kJoined,            ///< Newly joined and registered
             kAlreadyJoined,     ///< Re-join: refreshed, live subscribe suppressed
@@ -195,6 +196,9 @@ namespace gcs
                      Sink                     sink                  = {},
                      TopicRegistrar           registrar             = {} );
 
+        /// Default destructor — the registry mutex and vectors clean themselves up.
+        ~RoomSession() = default;
+
         RoomSession( const RoomSession & )            = delete;
         RoomSession &operator=( const RoomSession & ) = delete;
         RoomSession( RoomSession && )                 = delete;
@@ -275,7 +279,8 @@ namespace gcs
         std::optional<std::string> UpdateSpaceDenial( std::string_view spaceId ) const;
 
     private:
-        CoreSession   &m_session;    ///< Borrowed session (topic registration)
+        // The session reference is captured by the registrar callables at
+        // construction, so the service keeps no separate session member.
         EntityStore   &m_entities;   ///< Borrowed catalog (positive join terms, room lookup)
         Membership    &m_membership; ///< Borrowed roster (leave term, rank authority)
         Sink           m_sink;       ///< Domain-typed registry-change sink (may be empty)
