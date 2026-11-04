@@ -16,9 +16,11 @@
 #ifndef GCS_ENTITY_STORE_HPP
 #define GCS_ENTITY_STORE_HPP
 
+#include <cstddef>
 #include <map>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "gcs_core.hpp"                 // CoreSession Put/Get pass-throughs
@@ -211,6 +213,29 @@ public:
    * @return true if the space exists and is not deleted.
    */
   bool IsValidParentSpace(const std::string &id) const;
+
+  /**
+   * @brief Maximum entity display-name length in Unicode code points (WR-05).
+   *
+   * The cap counts code points, not bytes, matching the Dart dialog's
+   * character-based name limit so a non-ASCII name keeps the same effective
+   * cap on both sides of the boundary. Counting raw UTF-8 bytes would shrink
+   * the limit (a CJK character is three bytes) and reject names the client
+   * accepted.
+   */
+  static constexpr std::size_t kMaxEntityNameLength = 64;
+
+  /**
+   * @brief Whether a display name exceeds the code-point name cap (WR-05).
+   *
+   * The ONE name-length predicate: adapters and callers delegate here rather
+   * than recounting UTF-8 bytes independently.
+   *
+   * @param[in] name Candidate display name (UTF-8).
+   * @return true when the name carries more than kMaxEntityNameLength code
+   *         points.
+   */
+  static bool IsNameTooLong(std::string_view name);
 
 private:
   /**

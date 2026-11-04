@@ -19,8 +19,10 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <mutex>
 #include <random>
+#include <string_view>
 #include <utility>
 
 namespace gcs {
@@ -51,6 +53,26 @@ namespace
         return std::chrono::duration_cast<std::chrono::milliseconds>(
                    std::chrono::system_clock::now().time_since_epoch() )
             .count();
+    }
+
+    /**
+     * @brief Counts Unicode code points in a UTF-8 string.
+     *
+     * A code point begins at every byte that is not a 0b10xxxxxx continuation
+     * byte, so the count of non-continuation bytes equals the code-point
+     * count. Mirrors the Dart dialog's character-based name cap: counting raw
+     * bytes instead would shrink the effective limit for every non-ASCII name
+     * (a CJK character is three UTF-8 bytes) and reject names the client
+     * already accepted (WR-05).
+     *
+     * @param[in] text The UTF-8 string to count.
+     * @return The number of Unicode code points in text.
+     */
+    std::size_t Utf8CodePointCount( std::string_view text )
+    {
+        return static_cast<std::size_t>(
+            std::count_if( text.begin(), text.end(),
+                           []( unsigned char byte ) { return ( byte & 0xC0 ) != 0x80; } ) );
     }
 
     /**
@@ -107,6 +129,11 @@ namespace
 EntityStore::EntityStore( CoreSession &session, std::string localAddress )
     : m_session( session ), m_localAddress( std::move( localAddress ) )
 {
+}
+
+bool EntityStore::IsNameTooLong( std::string_view name )
+{
+    return Utf8CodePointCount( name ) > kMaxEntityNameLength;
 }
 
 std::string EntityStore::NextEntityId( const char *prefix )

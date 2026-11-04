@@ -1103,4 +1103,35 @@ namespace gcs::test
         pubsub->Stop();
     }
 
+    /**
+     * @brief WR-05: EntityStore owns the name-length policy and the cap counts
+     *        Unicode code points, not UTF-8 bytes.
+     */
+    TEST( GcsEntityNamePolicyTest, CapCountsCodePointsNotBytes )
+    {
+        constexpr std::size_t kCjkCodePointBytes = 3;
+
+        const std::size_t cap = gcs::EntityStore::kMaxEntityNameLength;
+        EXPECT_EQ( cap, 64U );
+
+        EXPECT_FALSE( gcs::EntityStore::IsNameTooLong( "" ) );
+        EXPECT_FALSE( gcs::EntityStore::IsNameTooLong( std::string( cap, 'a' ) ) );
+        EXPECT_TRUE( gcs::EntityStore::IsNameTooLong( std::string( cap + 1, 'a' ) ) );
+
+        // A CJK code point is three UTF-8 bytes: `cap` of them are 192 bytes
+        // but only `cap` code points, so the character-based cap accepts them.
+        const std::string cjk = "\xE5\xAD\x97"; // U+5B57
+        ASSERT_EQ( cjk.size(), kCjkCodePointBytes );
+
+        std::string cjkName;
+        for ( std::size_t i = 0; i < cap; ++i )
+        {
+            cjkName += cjk;
+        }
+        EXPECT_FALSE( gcs::EntityStore::IsNameTooLong( cjkName ) );
+
+        cjkName += cjk;
+        EXPECT_TRUE( gcs::EntityStore::IsNameTooLong( cjkName ) );
+    }
+
 } // namespace gcs::test
