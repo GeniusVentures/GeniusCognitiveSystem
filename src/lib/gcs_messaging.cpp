@@ -22,6 +22,7 @@
 #include <chrono>
 #include <cstddef>
 #include <random>
+#include <string_view>
 #include <utility>
 
 namespace gcs {
@@ -81,6 +82,11 @@ Messaging::~Messaging()
     {
         m_archiveThread.join();
     }
+}
+
+bool Messaging::IsMessageTextTooLong( std::string_view text )
+{
+    return text.size() > kMaxMessageTextLength;
 }
 
 void Messaging::EnqueueArchive( const std::string &key, const std::string &value )

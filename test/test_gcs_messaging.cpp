@@ -788,4 +788,17 @@ namespace gcs::test
         pubsub->Stop();
     }
 
+    /**
+     * @brief IN-08: Messaging owns the message-text length policy, a byte
+     *        bound of 4096 (not a character/code-point contract).
+     */
+    TEST( GcsMessagingTextPolicyTest, ByteBoundIs4096 )
+    {
+        const std::size_t cap = gcs::Messaging::kMaxMessageTextLength;
+        EXPECT_EQ( cap, 4096U );
+
+        EXPECT_FALSE( gcs::Messaging::IsMessageTextTooLong( std::string( cap, 'x' ) ) );
+        EXPECT_TRUE( gcs::Messaging::IsMessageTextTooLong( std::string( cap + 1, 'x' ) ) );
+    }
+
 } // namespace gcs::test

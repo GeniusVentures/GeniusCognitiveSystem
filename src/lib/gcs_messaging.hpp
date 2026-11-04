@@ -33,6 +33,7 @@
 #include <mutex>
 #include <queue>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <unordered_set>
 #include <utility>
@@ -85,6 +86,29 @@ public:
   /// std::regex_match) — matches the archive key form the callback actually
   /// receives, "/gcs/messages/<room>/<id>".
   static constexpr const char *kMessagesKeyCallbackPattern = "/gcs/messages/.*";
+
+  /**
+   * @brief Maximum message-text length in bytes at the send boundary (IN-08).
+   *
+   * A transport-size bound, not a character contract: the bound is on BYTES
+   * because the copied/serialized/persisted payload is bounded directly. No
+   * client-side cap exists, so 4 KiB is generous for chat text while blocking
+   * the multi-megabyte publishes a payload-narrowing guard alone permitted.
+   * This is deliberately NOT a code-point count (compare
+   * EntityStore::kMaxEntityNameLength).
+   */
+  static constexpr std::size_t kMaxMessageTextLength = 4096;
+
+  /**
+   * @brief Whether a message text exceeds the byte-length bound (IN-08).
+   *
+   * The ONE message-text-length predicate: adapters and callers delegate here
+   * rather than re-comparing payload sizes.
+   *
+   * @param[in] text Message text bytes.
+   * @return true when text carries more than kMaxMessageTextLength bytes.
+   */
+  static bool IsMessageTextTooLong(std::string_view text);
 
   /**
    * @brief Construct the component, storing its dependencies only.
