@@ -7,6 +7,7 @@ add_library(gcs_core
         lib/gcs_crypto.cpp
         lib/gcs_messaging.cpp
         lib/gcs_membership.cpp
+        lib/gcs_room_session.cpp
 )
 
 target_include_directories(gcs_core PUBLIC
