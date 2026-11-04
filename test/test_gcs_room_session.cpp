@@ -28,6 +28,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -600,5 +601,100 @@ namespace gcs::test
         const gcs::RoomSession::DerivedJoinResult held = viewer->session->RefreshDerivedJoins();
         EXPECT_TRUE( held.registered.empty() );
         EXPECT_TRUE( viewer->session->IsJoined( roomTopic ) );
+    }
+
+    /**
+     * @brief Test 10: a scope with no roster stays ungated (legacy path) for
+     *        send, nested creation, and space update.
+     */
+    TEST_F( GcsRoomSessionTest, PremembershipScopeIsUngated )
+    {
+        StartRig( kTestCreatorAddress );
+
+        auto space = m_rig.store->CreateSpace( "s", true, true, false );
+        ASSERT_TRUE( space.has_value() );
+        const std::string spaceId = space.value().id();
+        auto              room    = m_rig.store->CreateRoom( "r", spaceId, false );
+        ASSERT_TRUE( room.has_value() );
+        const std::string roomTopic = gcs::RoomSession::TopicForRoomId( room.value().id() );
+
+        auto             membership = MakeCreatorMembership();
+        gcs::RoomSession session( *m_rig.session, *m_rig.store, *membership );
+
+        EXPECT_FALSE( session.SendTextDenial( roomTopic ).has_value() );
+        EXPECT_FALSE( session.CreateRoomDenial( spaceId ).has_value() );
+        EXPECT_FALSE( session.UpdateSpaceDenial( spaceId ).has_value() );
+    }
+
+    /**
+     * @brief Test 11: send requires Member+ once the effective scope has a
+     *        roster; a smoke topic or an unknown room id stays ungated.
+     */
+    TEST_F( GcsRoomSessionTest, SendTextDenialNeedsMemberAndIgnoresUnknownTopics )
+    {
+        StartRig( kTestCreatorAddress );
+
+        auto space = m_rig.store->CreateSpace( "s", true, true, false );
+        ASSERT_TRUE( space.has_value() );
+        const std::string spaceId = space.value().id();
+        auto              room    = m_rig.store->CreateRoom( "r", spaceId, false );
+        ASSERT_TRUE( room.has_value() );
+        const std::string roomTopic = gcs::RoomSession::TopicForRoomId( room.value().id() );
+
+        auto creator = MakeCreatorMembership();
+        ASSERT_TRUE( creator->OnScopeCreated( spaceId, "", true ).has_value() );
+        auto minted = creator->MintInvite( spaceId );
+        ASSERT_TRUE( minted.has_value() );
+
+        gcs::RoomSession creatorSession( *m_rig.session, *m_rig.store, *creator );
+        EXPECT_FALSE( creatorSession.SendTextDenial( roomTopic ).has_value() );
+
+        auto viewer = BuildViewer();
+        ASSERT_NE( viewer, nullptr );
+        ASSERT_TRUE( viewer->membership->RedeemInvite( minted.value() ).has_value() );
+
+        const std::optional<std::string> denial = viewer->session->SendTextDenial( roomTopic );
+        ASSERT_TRUE( denial.has_value() );
+        EXPECT_EQ( denial.value(), spaceId );
+
+        // No entity record (smoke topic) or an unknown room id: ungated.
+        EXPECT_FALSE( viewer->session->SendTextDenial( gcs::RoomSession::kSmokeTopicA ).has_value() );
+        EXPECT_FALSE( viewer->session->SendTextDenial( "gcs/chat/room-unknown" ).has_value() );
+    }
+
+    /**
+     * @brief Test 12: nested-room creation and space update require Admin+ once
+     *        the space has a roster; standalone creation is always ungated.
+     */
+    TEST_F( GcsRoomSessionTest, ConfigDenialsNeedAdminAndStandaloneCreationIsUngated )
+    {
+        StartRig( kTestCreatorAddress );
+
+        auto space = m_rig.store->CreateSpace( "s", true, true, false );
+        ASSERT_TRUE( space.has_value() );
+        const std::string spaceId = space.value().id();
+
+        auto creator = MakeCreatorMembership();
+        ASSERT_TRUE( creator->OnScopeCreated( spaceId, "", true ).has_value() );
+        auto minted = creator->MintInvite( spaceId );
+        ASSERT_TRUE( minted.has_value() );
+
+        gcs::RoomSession creatorSession( *m_rig.session, *m_rig.store, *creator );
+        EXPECT_FALSE( creatorSession.CreateRoomDenial( spaceId ).has_value() );
+        EXPECT_FALSE( creatorSession.UpdateSpaceDenial( spaceId ).has_value() );
+
+        auto viewer = BuildViewer();
+        ASSERT_NE( viewer, nullptr );
+        ASSERT_TRUE( viewer->membership->RedeemInvite( minted.value() ).has_value() );
+
+        const std::optional<std::string> createDenial = viewer->session->CreateRoomDenial( spaceId );
+        ASSERT_TRUE( createDenial.has_value() );
+        EXPECT_EQ( createDenial.value(), spaceId );
+        const std::optional<std::string> updateDenial = viewer->session->UpdateSpaceDenial( spaceId );
+        ASSERT_TRUE( updateDenial.has_value() );
+        EXPECT_EQ( updateDenial.value(), spaceId );
+
+        // Standalone creation (empty parent) is always ungated.
+        EXPECT_FALSE( viewer->session->CreateRoomDenial( "" ).has_value() );
     }
 } // namespace gcs::test
