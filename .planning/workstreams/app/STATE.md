@@ -3,14 +3,14 @@ gsd_state_version: 1.0
 milestone: v1.0.1
 milestone_name: Coupling Remediation
 status: executing
-stopped_at: "Completed 04.1-02 (RoomSession contract + registry/join/derived/denials in src/lib; FFI untouched; 13/13 tests green). Next: 04.1-03."
-last_updated: "2026-11-04T00:30:10.861Z"
+stopped_at: "Completed 04.1-03 (lib-only RoomSession suite: 12 tests linking gcs_core without gcs_ffi; ctest 14/14; FFI untouched). Next: 04.1-04."
+last_updated: "2026-11-04T20:38:15.000Z"
 last_activity: 2026-11-04
 progress:
   total_phases: 11
   completed_phases: 4
   total_plans: 49
-  completed_plans: 46
+  completed_plans: 47
   percent: 36
 ---
 
@@ -26,7 +26,7 @@ See: .planning/workstreams/app/PROJECT.md (updated 2026-09-22)
 ## Current Position
 
 Phase: 04.1 (room-session-service) — EXECUTING
-Plan: 3 of 4
+Plan: 4 of 4
 Status: Ready to execute
 Last activity: 2026-11-04
 
@@ -79,6 +79,7 @@ Last activity: 2026-11-04
 | Phase 04 P23 | 14min | 2 tasks | 3 files |
 | Phase 04.1 P01 | 6min | 3 tasks | 9 files |
 | Phase 04.1 P02 | 17min | 2 tasks | 3 files |
+| Phase 04.1 P03 | 30min | 3 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -186,6 +187,8 @@ Recent decisions affecting current work:
 - [Phase 04.1]: RoomSession owns only the leave term; EntityStore::DerivedJoinedTopics supplies the positive join terms (D-02a) — keeps one owner per rule and avoids re-deriving the creator term
 - [Phase 04.1]: The denial roster-and-rank test lives in one file-private Denied() free function — chat::Role stays out of the public header and no comparison is restated
 - [Phase 04.1]: Registration and dependency calls run outside m_topicsMutex; the session reference is captured by the registrar callables, not stored as a member — satisfies D-35 and removes an unused member warning
+- [Phase 04.1]: MakeTestKeyWrapSeam in test/test_gcs_member_helpers.hpp is the ONE test-side key-wrap seam implementation; test_gcs_membership.cpp delegates to it
+- [Phase 04.1]: The room-session suite links gcs_core;gcs_storage;neoswarm_common with no gcs_ffi (D-33); the non-creator Viewer rig is the only identity that observes the auto-join term and eviction
 
 ### Pending Todos
 
@@ -212,6 +215,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-11-04T00:30:10.851Z
-Stopped at: Completed 04.1-02 (RoomSession contract + registry/join/derived/denials in src/lib; FFI untouched; 13/13 tests green). Next: 04.1-03.
+Last session: 2026-11-04T20:38:15.000Z
+Stopped at: Completed 04.1-03 (lib-only RoomSession suite: 12 tests linking gcs_core without gcs_ffi; ctest 14/14; FFI untouched). Next: 04.1-04.
 Resume file: None
