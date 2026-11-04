@@ -366,15 +366,13 @@ namespace gcs::test
         }
 
         /**
-         * @brief The D-06 seam, enabled (built by member assignment).
+         * @brief The D-06 seam, enabled — the shared test double.
          *
-         * The wrap/unwrap/authenticator callables are the REAL gcs::crypto
-         * adapters. The issuer pair is a TEST DOUBLE that models signer
-         * binding: `sign` emits a deterministic token over the signer address
-         * and payload, and `verifyIssuer` accepts it only for the CLAIMED
-         * issuer. The real secp256k1 path is exercised in 04-18's multinode
-         * proof. When @p issuerEnabled is false both callables stay empty, so
-         * IssuerAuthEnabled() is false and mint/redeem fail closed.
+         * Delegates to gcs::test::MakeTestKeyWrapSeam so the seam wiring exists
+         * exactly once across the test tree (invariant 11). The real secp256k1
+         * path is exercised in 04-18's multinode proof. When @p issuerEnabled
+         * is false both issuer callables stay empty, so IssuerAuthEnabled() is
+         * false and mint/redeem fail closed.
          *
          * @param[in] signerAddress The wallet the seam's signing key belongs to.
          * @param[in] issuerEnabled Whether to install the issuer callables.
@@ -382,28 +380,7 @@ namespace gcs::test
         static gcs::Membership::KeyWrapSeam MakeSeam( const std::string &signerAddress,
                                                       bool issuerEnabled = true )
         {
-            gcs::Membership::KeyWrapSeam seam;
-            seam.wrap      = &gcs::crypto::WrapRoomKey;
-            seam.unwrap    = &gcs::crypto::UnwrapRoomKey;
-            seam.mintAuth  = &gcs::crypto::MintInviteAuthenticator;
-            seam.verifyAuth = &gcs::crypto::VerifyInviteAuthenticator;
-            if ( issuerEnabled )
-            {
-                seam.sign = [ signerAddress ]( const std::string &payload,
-                                               const std::string &issuer )
-                    -> gcs::outcome::result<std::string> {
-                    return std::string( "testsig:" ) + signerAddress + ":" + payload;
-                };
-                seam.verifyIssuer = []( const std::string &issuer,
-                                        const std::string &payload,
-                                        const std::string &signature )
-                    -> gcs::outcome::result<bool> {
-                    return signature
-                           == std::string( "testsig:" ) + issuer + ":" + payload;
-                };
-            }
-            seam.enabled = true;
-            return seam;
+            return gcs::test::MakeTestKeyWrapSeam( signerAddress, issuerEnabled );
         }
 
         /// @brief A sink that captures every pushed event (test-thread only).

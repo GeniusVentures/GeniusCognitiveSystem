@@ -1,0 +1,457 @@
+/**
+ * @file       test_gcs_room_session.cpp
+ * @brief      gcs::RoomSession unit tests (CPLX-01/02/03): topic grammar and
+ *             length statics, smoke registration, join registration ordering
+ *             (listen then broadcast), dedup, re-join, registration failure,
+ *             derived recomputation with the explicit-leave term, derived
+ *             eviction, and the send/create/update permission denials.
+ * @details    Uses the injected-pubsub CoreSession fixture seam of
+ *             test_gcs_entities.cpp (no GeniusNode boot) with a creator-stamped
+ *             EntityStore, an independent non-creator viewer over the SAME live
+ *             session (to isolate the auto-join term and to observe eviction),
+ *             and the shared key-wrap seam double from test_gcs_member_helpers.
+ *             This suite links gcs_core WITHOUT gcs_ffi (D-33) so it can only
+ *             pass by exercising the lib rules directly. Uses the GCS
+ *             wait-condition template — never a raw thread sleep.
+ * @date       2026-11-04
+ */
+
+#include "lib/gcs_entity_store.hpp"
+#include "lib/gcs_membership.hpp"
+#include "lib/gcs_room_session.hpp"
+#include "test_gcs_member_helpers.hpp"
+#include "test_graphsync_network.hpp"
+#include "test_wait_condition.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cstddef>
+#include <filesystem>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include <gtest/gtest.h>
+
+#include "crdt/globaldb/keypair_file_storage.hpp"
+
+#include "ipfs_pubsub/gossip_pubsub.hpp"
+
+#include <libp2p/log/configurator.hpp>
+#include <libp2p/log/logger.hpp>
+
+#include <soralog/impl/configurator_from_yaml.hpp>
+#include <soralog/logging_system.hpp>
+
+namespace
+{
+    /// GossipPubSub bind address used by every test.
+    constexpr const char *kListenIp = "0.0.0.0";
+
+    /// Injected local wallet address used as the Super Admin creator (D-03).
+    constexpr const char *kTestCreatorAddress = "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY";
+
+    /// A distinct non-creator wallet — the only identity that sees the
+    /// auto-join term alone and that can actually be evicted (D-02a).
+    constexpr const char *kMemberAddress = "5FLSigC9HGRKVhB9FiEo4Y3koPsNmBmLJbpXg2mp1hXcS59Y";
+
+    /// Minimal soralog YAML — console sink only, error level, sufficient to
+    /// satisfy libp2p::log::setLoggingSystem() before any SuperGenius logger is
+    /// constructed (mirrors test_gcs_membership.cpp).
+    constexpr const char *kLoggingYaml = R"(
+     sinks:
+       - name: console
+         type: console
+         color: false
+     groups:
+       - name: gcs_room_session_test
+         sink: console
+         level: error
+         children:
+           - name: libp2p
+           - name: Gossip
+    )";
+} // namespace
+
+namespace gcs::test
+{
+    /// Test rig: one live session + creator-stamped entity catalog.
+    struct RoomSessionRig
+    {
+        std::shared_ptr<sgns::ipfs_pubsub::GossipPubSub> pubsub;
+        TestGraphsyncContext                             graphsync;
+        std::unique_ptr<gcs::CoreSession>                session;
+        std::unique_ptr<gcs::EntityStore>                store;
+    };
+
+    /**
+     * @brief Fake topic registrar that records every call and can fail one
+     *        direction.
+     *
+     * The owner MUST outlive every RoomSession built from Make(): the returned
+     * callables capture `this`. The `RecordingRegistrar`-before-`session`
+     * declaration order in the viewer guarantees that lifetime.
+     */
+    struct RecordingRegistrar
+    {
+        std::vector<std::string> calls;                 ///< "listen:<topic>" / "broadcast:<topic>"
+        bool                     failListen    = false; ///< Fail every listen call
+        bool                     failBroadcast = false; ///< Fail every broadcast call
+
+        /**
+         * @brief Build an enabled registrar bound to this recorder.
+         *
+         * @return The injected seam (listen then broadcast, both recording).
+         */
+        gcs::RoomSession::TopicRegistrar Make()
+        {
+            gcs::RoomSession::TopicRegistrar registrar;
+            registrar.enabled = true;
+            registrar.listen  = [this]( const std::string &topic ) -> outcome::result<void>
+            {
+                calls.push_back( "listen:" + topic );
+                if ( failListen )
+                {
+                    return outcome::failure( sgns::gcs::Error::GcsDbError );
+                }
+                return outcome::success();
+            };
+            registrar.broadcast = [this]( const std::string &topic ) -> outcome::result<void>
+            {
+                calls.push_back( "broadcast:" + topic );
+                if ( failBroadcast )
+                {
+                    return outcome::failure( sgns::gcs::Error::GcsDbError );
+                }
+                return outcome::success();
+            };
+            return registrar;
+        }
+    };
+
+    /**
+     * @brief Fixture owning a per-test temp dir, the injected pubsub + graphsync
+     *        seam, and the creator-stamped EntityStore (mirrors
+     *        test_gcs_membership.cpp's fixture).
+     */
+    class GcsRoomSessionTest : public ::testing::Test
+    {
+    protected:
+        /**
+         * @brief Owning bundle for an independent non-creator identity.
+         *
+         * Declaration order is load-bearing: `registrar` is declared BEFORE
+         * `session`, so it is destroyed AFTER the service that captures it.
+         * Every pointer is owning because RoomSession is neither copyable nor
+         * movable and cannot be returned by value.
+         */
+        struct Viewer
+        {
+            RecordingRegistrar                                              registrar;
+            std::unique_ptr<gcs::EntityStore>                               store;
+            std::unique_ptr<gcs::Membership>                                membership;
+            std::unique_ptr<gcs::RoomSession>                               session;
+            std::shared_ptr<std::vector<gcs::RoomSession::RegisteredRooms>> sinkEvents;
+        };
+
+        static void SetUpTestSuite()
+        {
+            auto       loggerConfigurator = std::make_shared<libp2p::log::Configurator>();
+            auto       configFromYaml = std::make_shared<soralog::ConfiguratorFromYAML>( loggerConfigurator,
+                                                                                         std::string{ kLoggingYaml } );
+            auto       loggingSystem  = std::make_shared<soralog::LoggingSystem>( configFromYaml );
+            const auto confResult     = loggingSystem->configure();
+            ASSERT_FALSE( confResult.has_error ) << "Could not configure test logging system";
+            libp2p::log::setLoggingSystem( loggingSystem );
+        }
+
+        void SetUp() override
+        {
+            const auto *info       = ::testing::UnitTest::GetInstance()->current_test_info();
+            const auto  uniqueSalt = std::chrono::steady_clock::now().time_since_epoch().count();
+            m_tempPath = ( std::filesystem::temp_directory_path() /
+                           ( std::string{ "gcs_room_session_" } + info->name() + "_" + std::to_string( uniqueSalt ) ) )
+                             .string();
+            std::filesystem::create_directories( m_tempPath );
+        }
+
+        void TearDown() override
+        {
+            if ( m_rig.session )
+            {
+                m_rig.session->Shutdown();
+            }
+            m_rig.store.reset();
+            m_rig.session.reset();
+            if ( m_rig.pubsub )
+            {
+                m_rig.pubsub->Stop();
+                m_rig.pubsub.reset();
+            }
+            std::error_code ec;
+            std::filesystem::remove_all( m_tempPath, ec );
+        }
+
+        /**
+         * @brief Stand up a real GossipPubSub on port 0 (mirrors
+         *        test_gcs_membership.cpp).
+         *
+         * @param[in] keyDir Directory for the KeyPairFileStorage key store.
+         * @return A started GossipPubSub, or nullptr on failure.
+         */
+        std::shared_ptr<sgns::ipfs_pubsub::GossipPubSub> MakeStartedPubSub( const std::string &keyDir )
+        {
+            sgns::crdt::KeyPairFileStorage keyStore( keyDir );
+            auto                           keyPairResult = keyStore.GetKeyPair();
+            EXPECT_FALSE( keyPairResult.has_error() );
+            if ( keyPairResult.has_error() )
+            {
+                return nullptr;
+            }
+            auto pubsub      = std::make_shared<sgns::ipfs_pubsub::GossipPubSub>( keyPairResult.value() );
+            auto startFuture = pubsub->Start( 0, {}, kListenIp, {} ); // port 0 = ephemeral
+            auto startError  = startFuture.get();
+            EXPECT_FALSE( startError ) << "Could not start GossipPubSub: " << startError.message();
+            if ( startError )
+            {
+                return nullptr;
+            }
+            return pubsub;
+        }
+
+        /**
+         * @brief Start the rig's session + creator-stamped entity store.
+         *
+         * @param[in] creator Wallet address stamped as the creator (D-03).
+         */
+        void StartRig( const std::string &creator )
+        {
+            m_rig.pubsub = MakeStartedPubSub( m_tempPath + "/key" );
+            ASSERT_NE( m_rig.pubsub, nullptr );
+            m_rig.graphsync = gcs::test::MakeGraphsyncContext( m_rig.pubsub );
+
+            gcs::CoreSession::Config cfg{};
+            cfg.m_dbPath  = m_tempPath + "/db";
+            m_rig.session = std::make_unique<gcs::CoreSession>( cfg );
+            ASSERT_TRUE( m_rig.session->Initialize( m_rig.pubsub, m_rig.graphsync.network ).has_value() );
+
+            const std::string dbPath = cfg.m_dbPath;
+            ASSERT_TRUE( gcs::test::WaitForCondition( [&dbPath]() { return std::filesystem::exists( dbPath ); },
+                                                      gcs::test::kWaitTimeout ) );
+
+            m_rig.store = std::make_unique<gcs::EntityStore>( *m_rig.session, creator );
+            ASSERT_TRUE( m_rig.store->LoadFromStore().has_value() );
+        }
+
+        /**
+         * @brief Build a creator-stamped Membership using the shared seam double.
+         *
+         * @return The membership (deferred registration — no I/O).
+         */
+        std::unique_ptr<gcs::Membership> MakeCreatorMembership()
+        {
+            return std::make_unique<gcs::Membership>( *m_rig.session,
+                                                      *m_rig.store,
+                                                      kTestCreatorAddress,
+                                                      gcs::Membership::EventSink{},
+                                                      gcs::test::MakeTestKeyWrapSeam( kTestCreatorAddress ) );
+        }
+
+        /**
+         * @brief Build an independent non-creator viewer over the SAME session.
+         *
+         * The viewer's store is stamped kMemberAddress and reloaded AFTER the
+         * creator's writes, so its derived joins exercise the auto-join term
+         * alone (the creator term is false for it) and its registry can
+         * actually be evicted (a creator's own room stays derived regardless
+         * of autoJoinRooms — gcs_entity_store.cpp D-02a).
+         *
+         * @return The owning bundle (unique_ptr keeps every captured address
+         *         stable across the return).
+         */
+        std::unique_ptr<Viewer> BuildViewer()
+        {
+            auto viewer = std::make_unique<Viewer>();
+
+            viewer->store = std::make_unique<gcs::EntityStore>( *m_rig.session, kMemberAddress );
+            EXPECT_TRUE( viewer->store->LoadFromStore().has_value() );
+
+            auto captured      = std::make_shared<std::vector<gcs::RoomSession::RegisteredRooms>>();
+            viewer->membership = std::make_unique<gcs::Membership>( *m_rig.session,
+                                                                    *viewer->store,
+                                                                    kMemberAddress,
+                                                                    gcs::Membership::EventSink{},
+                                                                    gcs::test::MakeTestKeyWrapSeam( kMemberAddress ) );
+
+            std::vector<gcs::RoomSession::RegisteredRooms> *const sinkTarget = captured.get();
+            viewer->session                                                  = std::make_unique<gcs::RoomSession>(
+                *m_rig.session,
+                *viewer->store,
+                *viewer->membership,
+                std::vector<std::string>{},
+                [sinkTarget]( const gcs::RoomSession::RegisteredRooms &rooms ) { sinkTarget->push_back( rooms ); },
+                viewer->registrar.Make() );
+            viewer->sinkEvents = captured;
+            return viewer;
+        }
+
+        /// @brief A sink that captures every pushed room list (test-thread only).
+        static gcs::RoomSession::Sink CapturingSink( std::vector<gcs::RoomSession::RegisteredRooms> *out )
+        {
+            return [out]( const gcs::RoomSession::RegisteredRooms &rooms ) { out->push_back( rooms ); };
+        }
+
+        RoomSessionRig m_rig;
+        std::string    m_tempPath;
+    };
+
+    /**
+     * @brief Test 1: the topic grammar statics pin the namespace, the
+     *        single-segment shape, the 128-byte cap, and the topic <-> id
+     *        round-trip.
+     */
+    TEST_F( GcsRoomSessionTest, GrammarStaticsPinNamespaceAndShape )
+    {
+        EXPECT_TRUE( gcs::RoomSession::IsValidTopicShape( "gcs/chat/a" ) );
+        EXPECT_FALSE( gcs::RoomSession::IsValidTopicShape( "gcs/chat/" ) );
+        EXPECT_FALSE( gcs::RoomSession::IsValidTopicShape( "gcs/chat/a/b" ) );
+        EXPECT_FALSE( gcs::RoomSession::IsValidTopicShape( "other/a" ) );
+        EXPECT_FALSE( gcs::RoomSession::IsValidTopicShape( "gcs/chatx/a" ) );
+
+        EXPECT_FALSE( gcs::RoomSession::IsTopicTooLong( std::string( gcs::RoomSession::kMaxTopicLength, 'x' ) ) );
+        EXPECT_TRUE( gcs::RoomSession::IsTopicTooLong( std::string( gcs::RoomSession::kMaxTopicLength + 1, 'x' ) ) );
+
+        const std::string topic = "gcs/chat/room-x";
+        EXPECT_EQ( gcs::RoomSession::TopicForRoomId( gcs::RoomSession::RoomIdFromTopic( topic ) ), topic );
+        EXPECT_EQ( gcs::RoomSession::kMaxTopicLength, std::size_t{ 128 } );
+    }
+
+    /**
+     * @brief Test 2: smoke registration joins both topics in order against the
+     *        live session (listen then broadcast, D-07/D-26).
+     */
+    TEST_F( GcsRoomSessionTest, RegisterSmokeTopicsJoinsListenThenBroadcast )
+    {
+        StartRig( kTestCreatorAddress );
+
+        const gcs::RoomSession::SmokeJoinResult result = gcs::RoomSession::RegisterSmokeTopics( *m_rig.session );
+        const std::vector<std::string> expected{ gcs::RoomSession::kSmokeTopicA, gcs::RoomSession::kSmokeTopicB };
+        EXPECT_EQ( result.joined, expected );
+        EXPECT_TRUE( result.failed.empty() );
+    }
+
+    /**
+     * @brief Test 3: JoinTopic registers listen then broadcast, records the
+     *        topic, and pushes one room list containing it.
+     */
+    TEST_F( GcsRoomSessionTest, JoinTopicRegistersListensThenBroadcastAndPushesRoomList )
+    {
+        StartRig( kTestCreatorAddress );
+        auto membership = MakeCreatorMembership();
+
+        RecordingRegistrar                             recorder;
+        std::vector<gcs::RoomSession::RegisteredRooms> events;
+        gcs::RoomSession session( *m_rig.session,
+                                  *m_rig.store,
+                                  *membership,
+                                  std::vector<std::string>{ gcs::RoomSession::kSmokeTopicA },
+                                  CapturingSink( &events ),
+                                  recorder.Make() );
+
+        const std::string roomTopic = "gcs/chat/room-x";
+        EXPECT_EQ( session.JoinTopic( roomTopic ), gcs::RoomSession::JoinOutcome::kJoined );
+
+        const std::vector<std::string> expectedCalls{ "listen:" + roomTopic, "broadcast:" + roomTopic };
+        EXPECT_EQ( recorder.calls, expectedCalls );
+
+        const std::vector<std::string> joined = session.JoinedTopics();
+        EXPECT_EQ( joined.size(), 2U );
+        EXPECT_NE( std::find( joined.begin(), joined.end(), roomTopic ), joined.end() );
+        EXPECT_NE( std::find( joined.begin(), joined.end(), std::string{ gcs::RoomSession::kSmokeTopicA } ),
+                   joined.end() );
+
+        ASSERT_EQ( events.size(), 1U );
+        EXPECT_NE( std::find( events.front().topics.begin(), events.front().topics.end(), roomTopic ),
+                   events.front().topics.end() );
+        EXPECT_TRUE( session.IsJoined( roomTopic ) );
+    }
+
+    /**
+     * @brief Test 4: a re-join re-registers both directions but keeps one
+     *        registry entry, reports kAlreadyJoined, and re-pushes the list.
+     */
+    TEST_F( GcsRoomSessionTest, RejoinReregistersButKeepsOneRoomAndRepushes )
+    {
+        StartRig( kTestCreatorAddress );
+        auto membership = MakeCreatorMembership();
+
+        RecordingRegistrar                             recorder;
+        std::vector<gcs::RoomSession::RegisteredRooms> events;
+        gcs::RoomSession session( *m_rig.session,
+                                  *m_rig.store,
+                                  *membership,
+                                  std::vector<std::string>{ gcs::RoomSession::kSmokeTopicA },
+                                  CapturingSink( &events ),
+                                  recorder.Make() );
+
+        const std::string roomTopic = "gcs/chat/room-x";
+        EXPECT_EQ( session.JoinTopic( roomTopic ), gcs::RoomSession::JoinOutcome::kJoined );
+        const std::size_t joinedAfterFirst = session.JoinedTopics().size();
+
+        EXPECT_EQ( session.JoinTopic( roomTopic ), gcs::RoomSession::JoinOutcome::kAlreadyJoined );
+        EXPECT_EQ( recorder.calls.size(), 4U );
+        EXPECT_EQ( session.JoinedTopics().size(), joinedAfterFirst );
+        EXPECT_EQ( events.size(), 2U );
+    }
+
+    /**
+     * @brief Test 5: a failed broadcast or listen leaves no registry trace; a
+     *        failed listen short-circuits and never issues the broadcast.
+     */
+    TEST_F( GcsRoomSessionTest, JoinRegistrationFailureLeavesNoTrace )
+    {
+        StartRig( kTestCreatorAddress );
+        auto membership = MakeCreatorMembership();
+
+        const std::vector<std::string> initialTopics{ gcs::RoomSession::kSmokeTopicA };
+        const std::string              roomTopic = "gcs/chat/room-x";
+
+        {
+            RecordingRegistrar recorder;
+            recorder.failBroadcast = true;
+            std::vector<gcs::RoomSession::RegisteredRooms> events;
+            gcs::RoomSession                               session( *m_rig.session,
+                                                                    *m_rig.store,
+                                                                    *membership,
+                                                                    initialTopics,
+                                                                    CapturingSink( &events ),
+                                                                    recorder.Make() );
+
+            EXPECT_EQ( session.JoinTopic( roomTopic ), gcs::RoomSession::JoinOutcome::kRegistrationFailed );
+            EXPECT_EQ( session.JoinedTopics(), initialTopics );
+            EXPECT_TRUE( events.empty() );
+            EXPECT_FALSE( session.IsJoined( roomTopic ) );
+        }
+
+        {
+            RecordingRegistrar recorder;
+            recorder.failListen = true;
+            std::vector<gcs::RoomSession::RegisteredRooms> events;
+            gcs::RoomSession                               session( *m_rig.session,
+                                                                    *m_rig.store,
+                                                                    *membership,
+                                                                    initialTopics,
+                                                                    CapturingSink( &events ),
+                                                                    recorder.Make() );
+
+            EXPECT_EQ( session.JoinTopic( roomTopic ), gcs::RoomSession::JoinOutcome::kRegistrationFailed );
+            EXPECT_EQ( session.JoinedTopics(), initialTopics );
+            EXPECT_TRUE( events.empty() );
+            EXPECT_FALSE( session.IsJoined( roomTopic ) );
+            // A failed listen must short-circuit before the broadcast call.
+            const std::vector<std::string> expectedCalls{ "listen:" + roomTopic };
+            EXPECT_EQ( recorder.calls, expectedCalls );
+        }
+    }
+} // namespace gcs::test

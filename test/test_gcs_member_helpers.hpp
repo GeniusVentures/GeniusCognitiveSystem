@@ -1,13 +1,14 @@
 /**
  * @file       test_gcs_member_helpers.hpp
  * @brief      Shared member-test helpers: the canonical authority and leave
- *             payload builders plus the seam double's signature tokens.
+ *             payload builders, the seam double's signature tokens, and the
+ *             one key-wrap seam double.
  * @details    Mirrors `MemberIssuerPayload` and `MemberLeavePayload` in
  *             gcs_membership.cpp so the membership unit suite signs member
  *             records the SAME way the production verifier reads them. This is
  *             the ONE test-side implementation (invariant 11) — never copy a
- *             builder into a test file, and never use it as a production
- *             implementation.
+ *             builder or a seam double into a test file, and never use either
+ *             as a production implementation.
  * @copyright  (c) 2026 GNUS.AI
  */
 
@@ -17,6 +18,7 @@
 #include <string>
 
 #include "lib/gcs_crypto.hpp"
+#include "lib/gcs_membership.hpp"
 #include "proto/gcs_chat.pb.h"
 
 namespace gcs::test
@@ -104,6 +106,47 @@ namespace gcs::test
     {
         return crypto::HexEncode( std::string( "testsig:" ) + subject + ":" +
                                   BuildMemberLeavePayload( scopeId, address ) );
+    }
+
+    /**
+     * @brief Build the D-06 key-wrap seam with the REAL crypto adapters and a
+     *        signer-bound issuer double.
+     *
+     * The ONE test-side seam implementation (invariant 11): every suite that
+     * needs a Membership seam calls this instead of restating the wiring. The
+     * wrap/unwrap/authenticator callables are the real gcs::crypto adapters.
+     * `sign` emits a deterministic `testsig:<signerAddress>:<payload>` token and
+     * `verifyIssuer` accepts that token only for the CLAIMED issuer, so the
+     * double models signer binding. The real secp256k1 path is exercised by the
+     * multinode suites.
+     *
+     * @param[in] signerAddress The wallet the seam's signing key belongs to
+     *                          (the Super Admin creator or an acting member).
+     * @param[in] issuerEnabled Whether to install the issuer callables; false
+     *                          leaves them empty so mint/redeem fail closed.
+     * @return The enabled seam, built by member assignment (KeyWrapSeam has a
+     *         user-provided default constructor — never brace-init it).
+     */
+    inline gcs::Membership::KeyWrapSeam MakeTestKeyWrapSeam( const std::string &signerAddress,
+                                                             bool               issuerEnabled = true )
+    {
+        gcs::Membership::KeyWrapSeam seam;
+        seam.wrap       = &gcs::crypto::WrapRoomKey;
+        seam.unwrap     = &gcs::crypto::UnwrapRoomKey;
+        seam.mintAuth   = &gcs::crypto::MintInviteAuthenticator;
+        seam.verifyAuth = &gcs::crypto::VerifyInviteAuthenticator;
+        if ( issuerEnabled )
+        {
+            seam.sign = [signerAddress]( const std::string &payload,
+                                         const std::string &issuer ) -> gcs::outcome::result<std::string>
+            { return std::string( "testsig:" ) + signerAddress + ":" + payload; };
+            seam.verifyIssuer = []( const std::string &issuer,
+                                    const std::string &payload,
+                                    const std::string &signature ) -> gcs::outcome::result<bool>
+            { return signature == std::string( "testsig:" ) + issuer + ":" + payload; };
+        }
+        seam.enabled = true;
+        return seam;
     }
 } // namespace gcs::test
 

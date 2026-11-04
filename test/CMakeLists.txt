@@ -127,6 +127,11 @@ gcs_test(test_gcs_messaging_multinode test_gcs_messaging_multinode.cpp "gcs_core
 # D-03 Super Admin demotion guard + D-07 dormant-until-approved, over the same
 # injected-pubsub seam (Membership lives in gcs_core).
 gcs_test(test_gcs_membership test_gcs_membership.cpp "gcs_core;gcs_storage;neoswarm_common")
+# Phase 4.1 RoomSession service (04.1-03): lib-only unit suite over the injected
+# topic registrar — the joined-topic registry, derived joins/leave/eviction, and
+# the send/create/update denials. D-33: links gcs_core WITHOUT gcs_ffi, so the
+# rules must pass inside src/lib rather than through adapter code.
+gcs_test(test_gcs_room_session test_gcs_room_session.cpp "gcs_core;gcs_storage;neoswarm_common")
 # Phase 4 two-node integration (04-03 Task 3): remote member-list convergence
 # (P6) over the REAL GossipSub transport — mint on A, redeem on B, both rosters
 # converge through the CRDT heal callback wired per node.
