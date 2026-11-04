@@ -454,4 +454,151 @@ namespace gcs::test
             EXPECT_EQ( recorder.calls, expectedCalls );
         }
     }
+
+    /**
+     * @brief Test 6: a parent space's autoJoinRooms derives its nested room for
+     *        a NON-creator identity, pushes no sink event, and is idempotent.
+     */
+    TEST_F( GcsRoomSessionTest, AutoJoinParentDerivesItsRooms )
+    {
+        StartRig( kTestCreatorAddress );
+
+        auto space = m_rig.store->CreateSpace( "s", true, true, false );
+        ASSERT_TRUE( space.has_value() );
+        auto room = m_rig.store->CreateRoom( "r", space.value().id(), false );
+        ASSERT_TRUE( room.has_value() );
+        const std::string roomTopic = gcs::RoomSession::TopicForRoomId( room.value().id() );
+
+        auto viewer = BuildViewer();
+        ASSERT_NE( viewer, nullptr );
+
+        const gcs::RoomSession::DerivedJoinResult first = viewer->session->RefreshDerivedJoins();
+        ASSERT_EQ( first.registered.size(), 1U );
+        EXPECT_EQ( first.registered.front(), roomTopic );
+        EXPECT_TRUE( first.failed.empty() );
+        EXPECT_TRUE( viewer->session->IsJoined( roomTopic ) );
+        // D-36: the service never pushes; the adapter owns the event sequence.
+        EXPECT_TRUE( viewer->sinkEvents->empty() );
+
+        const gcs::RoomSession::DerivedJoinResult second = viewer->session->RefreshDerivedJoins();
+        EXPECT_TRUE( second.registered.empty() );
+    }
+
+    /**
+     * @brief Test 7: the D-02a creator term derives a standalone room for its
+     *        creator (the only join arm a standalone room has).
+     */
+    TEST_F( GcsRoomSessionTest, CreatorTermDerivesOwnStandaloneRoom )
+    {
+        StartRig( kTestCreatorAddress );
+
+        auto room = m_rig.store->CreateRoom( "mine", "", false );
+        ASSERT_TRUE( room.has_value() );
+        const std::string roomTopic = gcs::RoomSession::TopicForRoomId( room.value().id() );
+
+        auto             membership = MakeCreatorMembership();
+        gcs::RoomSession session( *m_rig.session, *m_rig.store, *membership );
+
+        const gcs::RoomSession::DerivedJoinResult result = session.RefreshDerivedJoins();
+        ASSERT_EQ( result.registered.size(), 1U );
+        EXPECT_EQ( result.registered.front(), roomTopic );
+        EXPECT_TRUE( result.failed.empty() );
+    }
+
+    /**
+     * @brief Test 8: an explicit leave suppresses the auto-joined room for the
+     *        member while the creator (positive control) still derives it.
+     */
+    TEST_F( GcsRoomSessionTest, ExplicitLeaveSuppressesAutoJoinedRooms )
+    {
+        StartRig( kTestCreatorAddress );
+
+        auto space = m_rig.store->CreateSpace( "s", true, true, false );
+        ASSERT_TRUE( space.has_value() );
+        const std::string spaceId = space.value().id();
+        auto              room    = m_rig.store->CreateRoom( "r", spaceId, false );
+        ASSERT_TRUE( room.has_value() );
+        const std::string roomTopic = gcs::RoomSession::TopicForRoomId( room.value().id() );
+
+        auto creator = MakeCreatorMembership();
+        ASSERT_TRUE( creator->OnScopeCreated( spaceId, "", true ).has_value() );
+        auto minted = creator->MintInvite( spaceId );
+        ASSERT_TRUE( minted.has_value() );
+
+        auto viewer = BuildViewer();
+        ASSERT_NE( viewer, nullptr );
+        ASSERT_TRUE( viewer->membership->RedeemInvite( minted.value() ).has_value() );
+        ASSERT_TRUE( viewer->membership->Leave( spaceId ).has_value() );
+        ASSERT_TRUE( viewer->membership->HasExplicitLeave( spaceId ) );
+
+        const gcs::RoomSession::DerivedJoinResult memberResult = viewer->session->RefreshDerivedJoins();
+        EXPECT_TRUE( memberResult.registered.empty() );
+        EXPECT_FALSE( viewer->session->IsJoined( roomTopic ) );
+
+        gcs::RoomSession                          creatorSession( *m_rig.session, *m_rig.store, *creator );
+        const gcs::RoomSession::DerivedJoinResult creatorResult = creatorSession.RefreshDerivedJoins();
+        ASSERT_EQ( creatorResult.registered.size(), 1U );
+        EXPECT_EQ( creatorResult.registered.front(), roomTopic );
+    }
+
+    /**
+     * @brief Test 9: eviction drops a topic that is no longer derived, but an
+     *        explicit join survives every later derivation change.
+     */
+    TEST_F( GcsRoomSessionTest, EvictionDropsNonDerivedRoomButKeepsExplicitJoin )
+    {
+        StartRig( kTestCreatorAddress );
+
+        auto space = m_rig.store->CreateSpace( "s", true, true, false );
+        ASSERT_TRUE( space.has_value() );
+        const std::string spaceId = space.value().id();
+        auto              room    = m_rig.store->CreateRoom( "r", spaceId, false );
+        ASSERT_TRUE( room.has_value() );
+        const std::string roomTopic = gcs::RoomSession::TopicForRoomId( room.value().id() );
+
+        auto viewer = BuildViewer();
+        ASSERT_NE( viewer, nullptr );
+
+        const gcs::RoomSession::DerivedJoinResult first = viewer->session->RefreshDerivedJoins();
+        ASSERT_EQ( first.registered.size(), 1U );
+        EXPECT_EQ( first.registered.front(), roomTopic );
+        EXPECT_TRUE( viewer->session->IsJoined( roomTopic ) );
+
+        // Turn the parent's auto-join off; the derived topic is evicted.
+        chat::SpaceRecord desired;
+        for ( const chat::SpaceRecord &record : m_rig.store->Spaces() )
+        {
+            if ( record.id() == spaceId )
+            {
+                desired = record;
+                break;
+            }
+        }
+        ASSERT_EQ( desired.id(), spaceId );
+        desired.set_auto_join_rooms( false );
+        ASSERT_TRUE( m_rig.store->UpdateSpace( desired ).has_value() );
+        ASSERT_TRUE( viewer->store->LoadFromStore().has_value() );
+
+        const gcs::RoomSession::DerivedJoinResult evicted = viewer->session->RefreshDerivedJoins();
+        EXPECT_TRUE( evicted.registered.empty() );
+        EXPECT_FALSE( viewer->session->IsJoined( roomTopic ) );
+
+        // An explicit join outranks derivation from now on.
+        EXPECT_EQ( viewer->session->JoinTopic( roomTopic ), gcs::RoomSession::JoinOutcome::kJoined );
+
+        desired.set_auto_join_rooms( true );
+        ASSERT_TRUE( m_rig.store->UpdateSpace( desired ).has_value() );
+        ASSERT_TRUE( viewer->store->LoadFromStore().has_value() );
+        const gcs::RoomSession::DerivedJoinResult rederived = viewer->session->RefreshDerivedJoins();
+        ASSERT_EQ( rederived.registered.size(), 1U );
+        EXPECT_EQ( rederived.registered.front(), roomTopic );
+        EXPECT_TRUE( viewer->session->IsJoined( roomTopic ) );
+
+        desired.set_auto_join_rooms( false );
+        ASSERT_TRUE( m_rig.store->UpdateSpace( desired ).has_value() );
+        ASSERT_TRUE( viewer->store->LoadFromStore().has_value() );
+        const gcs::RoomSession::DerivedJoinResult held = viewer->session->RefreshDerivedJoins();
+        EXPECT_TRUE( held.registered.empty() );
+        EXPECT_TRUE( viewer->session->IsJoined( roomTopic ) );
+    }
 } // namespace gcs::test
