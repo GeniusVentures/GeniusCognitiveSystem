@@ -399,6 +399,23 @@ public:
                                        const std::string &roomTopic,
                                        bool isSpace);
 
+  /**
+   * @brief Whether @p role's capability rank is at least @p minimum (D-08).
+   *
+   * The ONE capability-rank predicate. The proto Role enum is ordered by
+   * DESCENDING privilege (ROLE_SUPER_ADMIN=1 ... ROLE_GUEST=5), so "at least
+   * the minimum" is a rank comparison, never a raw enum `<=`. An
+   * ROLE_UNSPECIFIED role OR minimum never satisfies a guard (identical to the
+   * adapter's `role <= minimum` result), so a malformed role can never pass a
+   * write guard. The D-08 capability matrix (Admin+ config, Member+ write,
+   * Guest read-only) is expressed only through this call.
+   *
+   * @param[in] role    The caller's resolved role.
+   * @param[in] minimum The minimum required role (e.g. ROLE_ADMIN).
+   * @return true when role is a concrete role of at least the minimum rank.
+   */
+  static bool RoleAtLeast(chat::Role role, chat::Role minimum);
+
 private:
   /**
    * @brief Resolved catalog view of a scope (space or standalone room, D-01).

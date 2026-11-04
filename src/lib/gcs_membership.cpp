@@ -401,6 +401,12 @@ bool Membership::IssuerAuthEnabled() const
            && static_cast<bool>( m_keyWrap.verifyIssuer );
 }
 
+bool Membership::RoleAtLeast( chat::Role role, chat::Role minimum )
+{
+    return role != chat::ROLE_UNSPECIFIED && minimum != chat::ROLE_UNSPECIFIED
+           && PrivilegeRank( role ) >= PrivilegeRank( minimum );
+}
+
 Membership::ScopeInfo Membership::ResolveScope( const std::string &scopeId ) const
 {
     ScopeInfo info;

@@ -3133,4 +3133,27 @@ namespace gcs::test
         EXPECT_EQ( FindMember( events.back().member_list(), kMemberAddress ), nullptr );
     }
 
+    /**
+     * @brief D-08: Membership owns the single descending-role rank predicate.
+     *
+     * The proto enum orders HIGH privilege first, so "at least" must never be a
+     * raw `>=`. ROLE_UNSPECIFIED never satisfies any minimum, and an
+     * UNSPECIFIED minimum is never satisfied — matching the FFI's former
+     * `role <= minimum` result exactly.
+     */
+    TEST( GcsMembershipRankPolicyTest, DescendingRankMatrix )
+    {
+        EXPECT_TRUE( gcs::Membership::RoleAtLeast( chat::ROLE_SUPER_ADMIN, chat::ROLE_ADMIN ) );
+        EXPECT_TRUE( gcs::Membership::RoleAtLeast( chat::ROLE_ADMIN, chat::ROLE_ADMIN ) );
+        EXPECT_FALSE( gcs::Membership::RoleAtLeast( chat::ROLE_MODERATOR, chat::ROLE_ADMIN ) );
+        EXPECT_TRUE( gcs::Membership::RoleAtLeast( chat::ROLE_MEMBER, chat::ROLE_MEMBER ) );
+        EXPECT_FALSE( gcs::Membership::RoleAtLeast( chat::ROLE_GUEST, chat::ROLE_MEMBER ) );
+        EXPECT_TRUE( gcs::Membership::RoleAtLeast( chat::ROLE_GUEST, chat::ROLE_GUEST ) );
+
+        // UNSPECIFIED never satisfies any minimum, and an UNSPECIFIED minimum
+        // is never satisfied (byte-identical to the FFI predicate).
+        EXPECT_FALSE( gcs::Membership::RoleAtLeast( chat::ROLE_UNSPECIFIED, chat::ROLE_GUEST ) );
+        EXPECT_FALSE( gcs::Membership::RoleAtLeast( chat::ROLE_ADMIN, chat::ROLE_UNSPECIFIED ) );
+    }
+
 } // namespace gcs::test
