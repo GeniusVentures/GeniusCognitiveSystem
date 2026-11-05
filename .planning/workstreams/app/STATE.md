@@ -3,14 +3,14 @@ gsd_state_version: 1.0
 milestone: v1.0.1
 milestone_name: Coupling Remediation
 status: executing
-stopped_at: "Completed 04.1-03 (lib-only RoomSession suite: 12 tests linking gcs_core without gcs_ffi; ctest 14/14; FFI untouched). Next: 04.1-04."
-last_updated: "2026-11-04T20:38:15.000Z"
-last_activity: 2026-11-04
+stopped_at: "Phase 4.1 context amended 2026-11-04 (D-37 rev2 codec shape, D-38 Fnv1a namespaced kinds replace oneof, D-39 lib→FFI fence pulled into 04.1-04, D-40 split into 04.1 tail + new inserted phase). Next: REPLAN 04.1-04 (handoff + RoomSession codec + fence, behavior-preserving), then insert the new codecs+kinds phase into ROADMAP and plan it."
+last_updated: "2026-11-05T00:16:53.657Z"
+last_activity: 2026-11-04 -- Phase 04.1 execution started
 progress:
   total_phases: 11
   completed_phases: 4
   total_plans: 49
-  completed_plans: 47
+  completed_plans: 48
   percent: 36
 ---
 
@@ -26,9 +26,9 @@ See: .planning/workstreams/app/PROJECT.md (updated 2026-09-22)
 ## Current Position
 
 Phase: 04.1 (room-session-service) — EXECUTING
-Plan: 4 of 4
-Status: Ready to execute
-Last activity: 2026-11-04
+Plan: 1 of 4
+Status: Executing Phase 04.1
+Last activity: 2026-11-04 -- Phase 04.1 execution started
 
 ## Performance Metrics
 
@@ -215,6 +215,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-11-04T20:38:15.000Z
-Stopped at: Completed 04.1-03 (lib-only RoomSession suite: 12 tests linking gcs_core without gcs_ffi; ctest 14/14; FFI untouched). Next: 04.1-04.
-Resume file: None
+Last session: 2026-11-05T00:16:53.524Z
+Stopped at: Phase 4.1 context amended 2026-11-04 (D-37 rev2 codec shape, D-38 Fnv1a namespaced kinds replace oneof, D-39 lib→FFI fence pulled into 04.1-04, D-40 split into 04.1 tail + new inserted phase). Next: REPLAN 04.1-04 (handoff + RoomSession codec + fence, behavior-preserving), then insert the new codecs+kinds phase into ROADMAP and plan it.
+Resume file: .planning/workstreams/app/phases/04.1-room-session-service/04.1-04-PLAN.md
