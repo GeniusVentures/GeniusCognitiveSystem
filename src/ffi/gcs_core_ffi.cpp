@@ -24,6 +24,7 @@
 #include "lib/gcs_crypto.hpp"
 #include "lib/gcs_entity_store.hpp"
 #include "lib/gcs_membership.hpp"
+#include "lib/gcs_room_session.hpp"
 #include "gcs_storage/common/logging.hpp"
 #include "gcs_storage/common/test_env.hpp"
 
@@ -33,7 +34,6 @@
 
 #include <spdlog/spdlog.h>
 
-#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -53,33 +53,6 @@ namespace
 {
     // Dart -> C++ ingress topic (D-27: commands are topic publishes to one topic).
     constexpr const char* kCommandTopic = "gcs/command";
-    // Pre-joined smoke topics (D-26 requires >= 2) so the pushed RoomList is non-empty.
-    constexpr const char* kSmokeTopicA = "gcs/chat/smoke-test";
-    constexpr const char* kSmokeTopicB = "gcs/chat/smoke-test-2";
-    // Maximum entity display-name length in Unicode code points (T-02-09 —
-    // matches the Dart dialog's kMaxNameLength, which counts characters, not
-    // bytes; the FFI re-validates so any client, not just the dialog, is
-    // bounded). Counted via Utf8CodePointCount so non-ASCII names keep the
-    // same effective cap on both sides of the boundary (WR-05).
-    constexpr size_t kMaxEntityNameLength = 64;
-    // Maximum topic-string length in bytes across the FFI command arms
-    // (join_topic/send_text room_topic; IN-08 hardening). Topics are ASCII by
-    // construction — derived topics are "gcs/chat/" + entity id — so a byte
-    // cap is exact. Sized so the longest minted derived topic always fits:
-    // "gcs/chat/room-<13-digit ms>-<random-token>-<seq>" stays under ~60
-    // bytes, leaving 2x headroom.
-    constexpr size_t kMaxTopicLength = 128;
-    // Room-topic namespace every GCS-minted topic lives under: smoke topics
-    // ("gcs/chat/smoke-test") and derived room topics ("gcs/chat/room-...").
-    // WR-03: join/send topics are validated against this namespace so the
-    // archive key grammar stays unambiguous (see IsValidRoomTopicShape).
-    constexpr const char kRoomTopicNamespace[] = "gcs/chat/";
-    // Maximum message-text length in bytes at the FFI boundary (IN-08
-    // hardening). A transport-size bound, not a character contract: no Dart
-    // cap exists yet, so bytes bound the copied/serialized/persisted payload
-    // directly — 4 KiB is generous for chat text while blocking the
-    // multi-megabyte publishes the payload-narrowing guard alone permitted.
-    constexpr size_t kMaxMessageTextLength = 4096;
     // Bounded in-flight drain window on the process-exit teardown path
     // (WR-01): the exit hook may not block forever on a wedged sender, so
     // the drain gives up after this timeout and proceeds best-effort.
@@ -100,11 +73,18 @@ namespace
      }
     )";
 
-    std::mutex g_mutex;                            // guards g_session + g_entities + g_messaging + g_membership + topic sets
+    std::mutex g_mutex;                            // guards g_session + g_entities + g_messaging + g_membership + g_roomSession
     std::unique_ptr<gcs::CoreSession> g_session;   // Phase 1: single global session
     std::unique_ptr<gcs::EntityStore> g_entities;  // Phase 2: entity catalog over g_session
     std::unique_ptr<gcs::Messaging> g_messaging;   // Phase 3: messaging over g_session (D-03/D-08)
     std::unique_ptr<gcs::Membership> g_membership; // Phase 4: membership over g_session + g_entities (D-01..D-08)
+    // Phase 4.1: the joined-room registry and its policies (CPLX-01/02/03).
+    // Borrows g_session (topic registration), g_entities (positive join
+    // terms), and g_membership (leave term, rank authority) by reference —
+    // destroyed FIRST in the unlocked teardown phase, before the membership
+    // and the entity catalog it borrows. Guarded by g_mutex for installation
+    // and eviction only; the service serializes its own registry.
+    std::unique_ptr<gcs::RoomSession> g_roomSession;
     // Phase 4 (04-16): the issuer-signing key holder, built ONCE per session
     // from the embedded node's active account. NewFromMnemonic returns a
     // shared_ptr, and each seam callable captures a copy, so the global may be
@@ -112,10 +92,6 @@ namespace
     // nullptr means no active account: the sign/verify seam is left unset and
     // production invites fail closed. Guarded by g_mutex (assignment/reset only).
     std::shared_ptr<sgns::GeniusAccount> g_inviteAccount;
-    std::vector<std::string> g_roomTopics;         // joined topic set (guarded by g_mutex)
-    std::vector<std::string> g_derivedTopics;      // autoJoin-derived subset of g_roomTopics (D-04)
-    std::vector<std::string> g_explicitTopics;     // join_topic-joined subset (WR-03: survives derived
-                                                   // eviction; guarded by g_mutex)
     bool g_sdkBootedHere = false;                  // gcs_init booted the embedded GeniusSDK node —
                                                    // pairs that boot with GeniusSDKShutdown in
                                                    // TeardownSessionAndNode (guarded by g_mutex)
@@ -143,51 +119,6 @@ namespace
     // refuses to build a session while the old one is destroyed with g_mutex
     // released — the mutex no longer excludes init across the teardown joins.
     std::atomic<bool> g_tearingDown{ false };
-
-    /**
-     * \brief Counts Unicode code points in a UTF-8 string.
-     *
-     * A code point begins at every byte that is not a 0b10xxxxxx continuation
-     * byte, so the count of non-continuation bytes equals the code-point
-     * count. Mirrors the Dart dialog's character-based name cap: counting
-     * raw bytes instead would shrink the effective limit for every non-ASCII
-     * name (30 CJK characters are 90 UTF-8 bytes) and reject names the
-     * client already accepted (WR-05).
-     *
-     * \param[in] text  The UTF-8 string to count.
-     * \return The number of Unicode code points in text.
-     */
-    size_t Utf8CodePointCount( const std::string &text )
-    {
-        return static_cast<size_t>( std::count_if( text.begin(), text.end(),
-            []( unsigned char byte ) { return ( byte & 0xC0 ) != 0x80; } ) );
-    }
-
-    /**
-     * \brief Whether a room topic fits the unambiguous archive-key grammar (WR-03).
-     *
-     * Archive keys are "gcs/messages/<topic>/<id>" and RoomTopicFromKey
-     * recovers the topic by dropping only the LAST '/' segment (the id), so
-     * the grammar is ambiguous whenever one topic can be a slash-prefix of
-     * another: the prefix scan for room "gcs/chat/a" also returns every
-     * record of room "gcs/chat/a/b" — a cross-room data leak in plaintext
-     * mode and spurious decrypt failures in encrypted mode. Every topic
-     * this system mints is "gcs/chat/<single-segment-id>" (smoke topics,
-     * derived room topics), so accepting only that shape at the FFI
-     * boundary matches the real key space and makes no topic a
-     * slash-prefix of any other.
-     *
-     * \param[in] roomTopic  The candidate room topic.
-     * \return true when the topic is "gcs/chat/<id>" with a non-empty id and
-     *         no further '/'.
-     */
-    bool IsValidRoomTopicShape( const std::string &roomTopic )
-    {
-        const size_t namespaceLength = std::char_traits<char>::length( kRoomTopicNamespace );
-        return roomTopic.size() > namespaceLength
-               && roomTopic.compare( 0, namespaceLength, kRoomTopicNamespace ) == 0
-               && roomTopic.find( '/', namespaceLength ) == std::string::npos;
-    }
 
     /**
      * \brief Derives the session base path everything GCS writes calls home.
@@ -348,6 +279,7 @@ namespace
         std::unique_ptr<gcs::EntityStore> entities;
         std::unique_ptr<gcs::Messaging> messaging;
         std::unique_ptr<gcs::Membership> membership;
+        std::unique_ptr<gcs::RoomSession> roomSession;
         if ( g_session != nullptr )
         {
             g_dartPort = 0; // unregister the port BEFORE teardown
@@ -355,14 +287,12 @@ namespace
             entities   = std::move( g_entities );
             messaging  = std::move( g_messaging );
             membership = std::move( g_membership );
+            roomSession = std::move( g_roomSession );
             // After the eviction, before the session is shut down: the
             // Membership's seam callables each hold a shared_ptr copy, so the
             // account stays alive until membership.reset() below and no live
             // callable can observe a freed account (T-04-16-02).
             g_inviteAccount.reset();
-            g_roomTopics.clear();
-            g_derivedTopics.clear();
-            g_explicitTopics.clear();
         }
         if ( lock != nullptr )
         {
@@ -402,7 +332,11 @@ namespace
             // catalog by reference, so it must be destroyed while both are
             // still alive. It owns no worker thread (unlike Messaging, whose
             // archive drain is why it resets first), so it resets in the same
-            // phase as Messaging — before session->Shutdown().
+            // phase as Messaging — before session->Shutdown(). The RoomSession
+            // service additionally borrows the Membership (leave term, rank
+            // authority), so it resets FIRST in this phase, before the
+            // membership and the catalog it reads.
+            roomSession.reset();
             messaging.reset();
             membership.reset();
             session->Shutdown();
@@ -537,9 +471,10 @@ namespace
     }
 
     /**
-     * \brief Builds a RoomList event from the current joined-topic set.
+     * \brief Builds a RoomList event from the joined-room service.
      *
-     * Callers must hold g_mutex (reads g_roomTopics).
+     * Callers must hold g_mutex (reads g_roomSession); the service serializes
+     * its own registry snapshot, so this read never blocks a join in flight.
      *
      * \return A GcsEvent envelope carrying the RoomList.
      */
@@ -547,7 +482,7 @@ namespace
     {
         gcs::chat::GcsEvent event;
         gcs::chat::RoomList* roomList = event.mutable_room_list();
-        for ( const std::string& topic : g_roomTopics )
+        for ( const std::string& topic : g_roomSession->JoinedTopics() )
         {
             roomList->add_room_topic( topic );
         }
@@ -739,145 +674,38 @@ namespace
     }
 
     /**
-     * \brief Whether a scope already carries a member roster (P5 gate).
+     * \brief Recomputes the derived-join set through the room-session service
+     *        (D-04) and replays history + live subscribe for the rooms it
+     *        newly registered.
      *
-     * The P5 retroactive guards enforce the D-08 matrix only once a scope has
-     * member records — a pre-membership scope (no creator record, e.g. a
-     * Phase 2/3 catalog or a smoke topic) stays ungated so legacy flows keep
-     * working. Callers must hold g_mutex (reads g_membership).
-     *
-     * \param[in] scopeId Space id or standalone room id.
-     * \return true when the scope has at least one live member record.
-     */
-    bool ScopeHasRoster( const std::string &scopeId )
-    {
-        auto members = g_membership->MembersFor( scopeId );
-        return members.has_value() && members.value().member_size() > 0;
-    }
-
-    /**
-     * \brief Whether @p role's capability rank is at least @p minimum (D-08).
-     *
-     * The proto Role enum is ordered by DESCENDING privilege
-     * (ROLE_SUPER_ADMIN=1, ROLE_ADMIN=2, ROLE_MODERATOR=3, ROLE_MEMBER=4,
-     * ROLE_GUEST=5), so "at least @p minimum" is `role <= minimum`, NOT `>=`.
-     * ROLE_UNSPECIFIED (0) is never "at least" anything — it is excluded so a
-     * malformed role can never satisfy a write guard. The D-08 capability
-     * matrix (Admin+ config, Member+ write, Guest read-only) is expressed with
-     * this single rank predicate so no arm can invert the comparison.
-     *
-     * \param[in] role    The caller's resolved role.
-     * \param[in] minimum The minimum required role (e.g. ROLE_ADMIN).
-     * \return true when role is a concrete role of at least the minimum rank.
-     */
-    bool RoleAtLeast( gcs::chat::Role role, gcs::chat::Role minimum )
-    {
-        return role != gcs::chat::ROLE_UNSPECIFIED && role <= minimum;
-    }
-
-    /**
-     * \brief Recomputes the derived-join topic set (D-04) and syncs it into the
-     *        session registrations and the joined-topic projection.
-     *
-     * Derived joins are pure local recomputation over the catalog: every room
-     * whose parent space has autoJoinRooms. Newly derived topics register
-     * listen-first then broadcast (D-07) and enter g_derivedTopics and (once)
-     * g_roomTopics so the pushed RoomList reflects them. A topic that left the
-     * derived set (autoJoinRooms toggled false) leaves BOTH vectors — the
-     * RoomList projection drops it while the underlying pubsub registration
-     * stays sticky (GcsGlobalDb has no Remove*Topic; harmless pre-messaging —
-     * Pitfall 4) — UNLESS the client also joined it explicitly via
-     * join_topic: explicit membership outranks derivation and is never
-     * revoked by derived eviction (WR-03). Smoke topics are never in
-     * g_derivedTopics and are never touched here. Callers hold g_mutex via
-     * lock (mutates g_entities' registrations via g_session, g_derivedTopics,
-     * g_roomTopics, g_explicitTopics); the lock is released only around the
-     * blocking live subscribes (CR-01 — see SubscribeLive).
+     * The service owns the whole projection (positive terms from the entity
+     * catalog, the leave term, registration, eviction, and the
+     * explicit-outranks-derivation rule) and NEVER invokes the sink here
+     * (D-36), so the adapter keeps its push sequence: this call, then the
+     * caller's SpaceTree and RoomList pushes. Only two adapter-owned effects
+     * remain — logging the registration failures with the frozen diagnostic
+     * text and arming the per-room replay/subscribe for the newly
+     * registered topics. Callers hold g_mutex via lock; the lock is released
+     * only around each blocking live subscribe (CR-01 — see SubscribeLive).
      *
      * \param[in] lock The caller's held unique_lock of g_mutex.
      */
-    void RefreshDerivedJoins( std::unique_lock<std::mutex> &lock )
+    void ApplyDerivedJoins( std::unique_lock<std::mutex> &lock )
     {
-        // D-02 + D-02a: room access stays derived — joined(room) =
-        // (room.creator == self || parentSpace.autoJoinRooms)
-        // && !member.explicitLeave (user decision 2026-11-03). EntityStore
-        // owns both positive terms (the creator term and the auto-join term);
-        // this filter owns the leave term, keyed on the room's EFFECTIVE
-        // scope — the parent space for nested rooms, the room itself for the
-        // standalone rooms the creator term now admits.
-        const std::vector<gcs::chat::RoomRecord> rooms = g_entities->Rooms();
-        std::vector<std::string>                 derived;
-        for ( const std::string& topic : g_entities->DerivedJoinedTopics() )
+        const gcs::RoomSession::DerivedJoinResult derived = g_roomSession->RefreshDerivedJoins();
+        for ( const std::string& topic : derived.failed )
         {
-            const std::string roomId = topic.substr( std::string( kRoomTopicNamespace ).size() );
-            bool              explicitlyLeft = false;
-            for ( const gcs::chat::RoomRecord& room : rooms )
-            {
-                if ( room.id() != roomId )
-                {
-                    continue;
-                }
-                const std::string& leaveScope =
-                    room.parent_space_id().empty() ? roomId : room.parent_space_id();
-                if ( g_membership->HasExplicitLeave( leaveScope ) )
-                {
-                    explicitlyLeft = true;
-                }
-                break;
-            }
-            if ( !explicitlyLeft )
-            {
-                derived.push_back( topic );
-            }
+            spdlog::error( "gcs_ffi: derived join topic '{}' failed to register — "
+                           "not added to the room list",
+                           topic );
         }
-
-        // Register newly derived topics (listen first, then broadcast — D-07,
-        // the same ordering GcsGlobalDb::Initialize and join_topic use).
-        for ( const std::string& topic : derived )
+        // D-06: a newly derived (auto-joined) room replays its history and
+        // arms the live subscribe so it receives live messages (derived joins).
+        for ( const std::string& topic : derived.registered )
         {
-            if ( std::find( g_derivedTopics.begin(), g_derivedTopics.end(), topic )
-                 != g_derivedTopics.end() )
-            {
-                continue;
-            }
-            if ( !g_session->AddListenTopic( topic ).has_value()
-                 || !g_session->AddBroadcastTopic( topic ).has_value() )
-            {
-                spdlog::error( "gcs_ffi: derived join topic '{}' failed to register — "
-                               "not added to the room list",
-                               topic );
-                continue; // registration failed — keep it out of the projection
-            }
-            g_derivedTopics.push_back( topic );
-            if ( std::find( g_roomTopics.begin(), g_roomTopics.end(), topic )
-                 == g_roomTopics.end() )
-            {
-                g_roomTopics.push_back( topic );
-            }
-            // D-06: a newly derived (auto-joined) room replays its history and
-            // arms the live subscribe so it receives live messages (derived joins).
             PushMessageHistory( topic );
             SubscribeLive( lock, topic );
         }
-
-        // Topics no longer derived leave the projection only (Pitfall 4) —
-        // unless the client joined them explicitly (WR-03): an explicit join
-        // outranks derivation, so eviction never revokes it from g_roomTopics.
-        std::vector<std::string> stillDerived;
-        for ( const std::string& topic : g_derivedTopics )
-        {
-            if ( std::find( derived.begin(), derived.end(), topic ) != derived.end() )
-            {
-                stillDerived.push_back( topic );
-            }
-            else if ( std::find( g_explicitTopics.begin(), g_explicitTopics.end(), topic )
-                      == g_explicitTopics.end() )
-            {
-                g_roomTopics.erase( std::remove( g_roomTopics.begin(), g_roomTopics.end(), topic ),
-                                    g_roomTopics.end() );
-            }
-        }
-        g_derivedTopics = std::move( stillDerived );
     }
 
 } // namespace
@@ -886,7 +714,7 @@ extern "C"
 {
     GCS_FFI_API GcsSession* gcs_init( const uint8_t* configBytes, size_t configLength ) GCS_FFI_NOEXCEPT
     {
-        // unique_lock (not lock_guard): RefreshDerivedJoins releases the
+        // unique_lock (not lock_guard): ApplyDerivedJoins releases the
         // lock around each blocking live subscribe (CR-01 — see
         // SubscribeLive) and needs to re-acquire it afterwards.
         std::unique_lock<std::mutex> lock( g_mutex );
@@ -978,25 +806,20 @@ extern "C"
         // D-26: pre-join the smoke-topic set so the pushed room list is
         // non-empty; only topics that joined both ways are listed (listen
         // first, then broadcast — GcsGlobalDb::Initialize's D-07 ordering).
-        bool joinedAnySmokeTopic = false;
-        for ( const char* smokeTopic : { kSmokeTopicA, kSmokeTopicB } )
+        // The joined set is handed to the room-session service below as its
+        // initial registry (CPLX-01).
+        std::vector<std::string> initialSmokeTopics;
+        const gcs::RoomSession::SmokeJoinResult smoke = gcs::RoomSession::RegisterSmokeTopics( *session );
+        for ( const std::string& smokeTopic : smoke.failed )
         {
-            if ( session->AddListenTopic( smokeTopic ).has_value()
-                 && session->AddBroadcastTopic( smokeTopic ).has_value() )
-            {
-                g_roomTopics.push_back( smokeTopic );
-                joinedAnySmokeTopic = true;
-            }
-            else
-            {
-                spdlog::error( "gcs_ffi: smoke topic '{}' failed to join during init", smokeTopic );
-            }
+            spdlog::error( "gcs_ffi: smoke topic '{}' failed to join during init", smokeTopic );
         }
+        initialSmokeTopics = std::move( smoke.joined );
         // A session that joined NO smoke topic cannot honor the non-empty
         // room-list contract (gcs_core.h) — fail init instead of returning a
         // silently degraded session the caller cannot distinguish from a
         // healthy one once Readiness(ready=true) is pushed.
-        if ( !joinedAnySmokeTopic )
+        if ( initialSmokeTopics.empty() )
         {
             spdlog::error( "gcs_ffi: no smoke topic could be joined — failing gcs_init" );
             session->Shutdown();
@@ -1009,8 +832,9 @@ extern "C"
         // joined the invited scope). Listen first, then broadcast — the same
         // D-07 ordering as the smoke topics and derived rooms. This topic is
         // infrastructure, NOT a user-facing room, so it is deliberately kept
-        // out of g_roomTopics: the pushed RoomList/SpaceTree must never surface
-        // a phantom room (T-04-11-04). Registration precedes installing
+        // out of the room-session service's joined set: the pushed
+        // RoomList/SpaceTree must never surface a phantom room (T-04-11-04).
+        // Registration precedes installing
         // g_session so a failure can shut the LOCAL session down and fail init
         // without leaving a half-initialized global (the smoke-topic contract;
         // T-04-11-02).
@@ -1144,8 +968,8 @@ extern "C"
         }
 
         // Phase 2: replay the persisted entity catalog (D-02). Construct the
-        // store ONLY after the g_session move — RefreshDerivedJoins uses the
-        // g_session global. A load failure is logged and never fails init:
+        // store ONLY after the g_session move — the entity store registers its
+        // CRDT writes through that session. A load failure is logged and never fails init:
         // LoadFromStore treats a missing manifest as an empty catalog, so an
         // error here still leaves a usable session with an empty catalog. No
         // pushes in this block — the Dart port is not yet registered, so posts
@@ -1168,8 +992,9 @@ extern "C"
         // under g_mutex, so the sink must provide its own serialization (see
         // the membership dispatch arms, which copy the pointer under the lock
         // and call the mutator outside it — same as kSendText). Constructed
-        // AFTER the entity load so RefreshDerivedJoins (which consults
-        // HasExplicitLeave, D-02) always sees a live g_membership. The seam is
+        // AFTER the entity load so ApplyDerivedJoins (whose derived-join
+        // filter consults HasExplicitLeave, D-02) always sees a live
+        // g_membership. The seam is
         // built by member assignment, NOT brace-init (KeyWrapSeam has a
         // user-provided default ctor — same reason as the CryptoSeam above).
         //
@@ -1287,7 +1112,26 @@ extern "C"
                 },
                 keyWrapSeam );
         }
-        RefreshDerivedJoins( lock );
+
+        // Phase 4.1: install the joined-room service with the smoke topics as
+        // its initial registry (CPLX-01). The service owns every join rule —
+        // grammar, registration, dedup/re-join, explicit provenance, derived
+        // eviction, and the send/create/update permission denials — so the
+        // arms below only validate arguments and translate typed outcomes
+        // (CPLX-02/03). The sink is the Membership-sink idiom: the service
+        // invokes it with its own mutex released after every successful
+        // JoinTopic, and the sink self-locks g_mutex around the RoomList push
+        // (the payload is rebuilt from the service's joined set under the
+        // lock, so the push serializes with every other g_mutex holder).
+        g_roomSession = std::make_unique<gcs::RoomSession>(
+            *g_session, *g_entities, *g_membership, std::move( initialSmokeTopics ),
+            []( const gcs::RoomSession::RegisteredRooms & )
+            {
+                std::lock_guard<std::mutex> lock( g_mutex );
+                PostToDart( BuildRoomListEvent() );
+            },
+            gcs::RoomSession::TopicRegistrar{} );
+        ApplyDerivedJoins( lock );
 
         return reinterpret_cast<GcsSession*>( g_session.get() );
     }
@@ -1344,68 +1188,58 @@ extern "C"
                 PostErrorNotice( "join_topic rejected: room_topic is empty" ); // D-29: raw error string on the push port
                 return GCS_ERROR_INVALID_ARGUMENT;
             }
-            if ( roomTopic.size() > kMaxTopicLength )
+            // The join rule is the room-session service's (CPLX-01/02):
+            // length/shape grammar, listen-then-broadcast registration
+            // (D-07 — a failed listen skips the broadcast and mutates no
+            // registry state), idempotent dedup, explicit provenance (WR-03 —
+            // derived eviction can never revoke an explicit join), and the
+            // RoomList push through the service's sink. Called WITHOUT
+            // g_mutex (the sink re-enters g_mutex — the Membership sink
+            // idiom, ABBA 03-06); the raw pointer is safe across the
+            // unlocked window because the call is counted in g_inFlight and
+            // gcs_shutdown drains that count (WR-02).
+            gcs::RoomSession* roomSession = g_roomSession.get();
+            g_inFlight += 1;
+            lock.unlock();
+            const gcs::RoomSession::JoinOutcome joinResult = roomSession->JoinTopic( roomTopic );
+            lock.lock();
+            g_inFlight -= 1;
+            g_idleCond.notify_all();
+            switch ( joinResult )
             {
+            case gcs::RoomSession::JoinOutcome::kInvalidTooLong:
                 PostErrorNotice( "join_topic rejected: room_topic exceeds maximum length" ); // D-29: raw error string on the push port
                 return GCS_ERROR_INVALID_ARGUMENT;
-            }
-            if ( !IsValidRoomTopicShape( roomTopic ) )
-            {
+            case gcs::RoomSession::JoinOutcome::kInvalidShape:
                 // WR-03: a topic with an extra '/' (or outside the gcs/chat/
                 // namespace) makes the archive key grammar ambiguous — a
                 // prefix scan for one room would return another room's records.
                 PostErrorNotice( "join_topic rejected: room_topic must be 'gcs/chat/<id>' "
                                  "with no additional '/'" ); // D-29: raw error string on the push port
                 return GCS_ERROR_INVALID_ARGUMENT;
-            }
-            // Listen first, then broadcast — the same ordering
-            // GcsGlobalDb::Initialize uses (D-07). A listen failure leaves
-            // nothing registered; a broadcast failure leaves only the listen
-            // registration (CoreSession has no Remove*Topic pass-through to
-            // roll it back in Phase 1), but g_roomTopics is NOT mutated and
-            // the failure is surfaced, so the pushed RoomList keeps matching
-            // every topic that joined BOTH ways.
-            if ( !g_session->AddListenTopic( roomTopic ).has_value()
-                 || !g_session->AddBroadcastTopic( roomTopic ).has_value() )
-            {
+            case gcs::RoomSession::JoinOutcome::kRegistrationFailed:
+                // Registration failed with the registry untouched, so the
+                // pushed RoomList keeps matching every topic that joined
+                // BOTH ways (the failure is surfaced here).
                 spdlog::error( "gcs_ffi: join_topic('{}') failed — topic not "
                                "added to the room list",
                                roomTopic );
                 PostErrorNotice( "join_topic failed for room '" + roomTopic + "'" ); // D-29: raw error string on the push port
                 return GCS_ERROR_GENERIC;
+            default:
+                break;
             }
-            // Idempotent room list: a repeated join of an already-joined topic
-            // (Dart-side retry, double-tap) must not append a duplicate room.
-            // IN-05: a re-join must also skip the live subscribe below — each
-            // additional SubscribeLive registers another gossipsub callback
-            // firing per message (correctness survives only via the id-keyed
-            // dedupe), so the subscription and the join-time replay arm
-            // exactly once per topic.
-            const bool alreadyJoined =
-                std::find( g_roomTopics.begin(), g_roomTopics.end(), roomTopic )
-                != g_roomTopics.end();
-            if ( !alreadyJoined )
-            {
-                g_roomTopics.push_back( roomTopic );
-            }
-            // Track explicit provenance (WR-03): RefreshDerivedJoins must
-            // never evict an explicitly-joined topic from g_roomTopics when
-            // its derivation ends.
-            if ( std::find( g_explicitTopics.begin(), g_explicitTopics.end(), roomTopic )
-                 == g_explicitTopics.end() )
-            {
-                g_explicitTopics.push_back( roomTopic );
-            }
-            PostToDart( BuildRoomListEvent() );
-            // D-06: replay the room's history as a pushed MessageHistory
-            // batch on EVERY join, re-join included (P1 review): the Dart
-            // side drops a batch while the room is not the active one, so a
-            // selection-driven re-join is what refills the flow when a room
-            // becomes active. IN-05's re-join hazard was the live subscribe
-            // below — each re-arm registers another gossipsub callback —
-            // which the early return still skips.
+            // The service already pushed the RoomList from inside JoinTopic
+            // (its sink fired after the registry commit). D-06: replay the
+            // room's history as a pushed MessageHistory batch on EVERY join,
+            // re-join included (P1 review): the Dart side drops a batch while
+            // the room is not the active one, so a selection-driven re-join is
+            // what refills the flow when a room becomes active. IN-05's
+            // re-join hazard was the live subscribe below — each re-arm
+            // registers another gossipsub callback — which the early return
+            // still skips.
             PushMessageHistory( roomTopic );
-            if ( alreadyJoined )
+            if ( joinResult == gcs::RoomSession::JoinOutcome::kAlreadyJoined )
             {
                 return GCS_OK; // IN-05: a re-join refreshes the room list + history only
             }
@@ -1429,12 +1263,12 @@ extern "C"
                 PostErrorNotice( "send_text rejected: room_topic is empty" ); // D-29: raw error string on the push port
                 return GCS_ERROR_INVALID_ARGUMENT;
             }
-            if ( sendText.room_topic().size() > kMaxTopicLength )
+            if ( gcs::RoomSession::IsTopicTooLong( sendText.room_topic() ) )
             {
                 PostErrorNotice( "send_text rejected: room_topic exceeds maximum length" ); // D-29: raw error string on the push port
                 return GCS_ERROR_INVALID_ARGUMENT;
             }
-            if ( !IsValidRoomTopicShape( sendText.room_topic() ) )
+            if ( !gcs::RoomSession::IsValidTopicShape( sendText.room_topic() ) )
             {
                 // WR-03: same archive-key grammar guard as join_topic — an
                 // ambiguous topic shape never reaches the key space.
@@ -1442,43 +1276,27 @@ extern "C"
                                  "with no additional '/'" ); // D-29: raw error string on the push port
                 return GCS_ERROR_INVALID_ARGUMENT;
             }
-            if ( std::find( g_roomTopics.begin(), g_roomTopics.end(), sendText.room_topic() )
-                 == g_roomTopics.end() )
+            if ( !g_roomSession->IsJoined( sendText.room_topic() ) )
             {
                 PostErrorNotice( "send_text rejected: room '" + sendText.room_topic() + "' is not joined" );
                 return GCS_ERROR_INVALID_ARGUMENT;
             }
-            if ( sendText.text().size() > kMaxMessageTextLength )
+            if ( gcs::Messaging::IsMessageTextTooLong( sendText.text() ) )
             {
                 PostErrorNotice( "send_text rejected: text exceeds maximum length" ); // D-29: raw error string on the push port
                 return GCS_ERROR_INVALID_ARGUMENT;
             }
             // D-08/P5: writing requires Member+ once the member scope has a
-            // roster (Guest is read-only). The member scope is the parent space
-            // for a nested room, else the standalone room itself; a smoke topic
-            // has no entity record, so the scope stays empty and the legacy
-            // path is ungated. A pre-membership scope (no roster) stays ungated.
+            // roster (Guest is read-only). The denial (its scope id) is the
+            // room-session service's — this adapter only maps it onto the
+            // frozen string and code, never re-deriving the scope, the roster
+            // test, or the rank comparison.
+            const auto sendDenial = g_roomSession->SendTextDenial( sendText.room_topic() );
+            if ( sendDenial.has_value() )
             {
-                const std::string roomId = sendText.room_topic().substr(
-                    std::string( kRoomTopicNamespace ).size() );
-                std::string scopeId;
-                for ( const gcs::chat::RoomRecord& room : g_entities->Rooms() )
-                {
-                    if ( room.id() != roomId )
-                    {
-                        continue;
-                    }
-                    scopeId = room.parent_space_id().empty() ? room.id() : room.parent_space_id();
-                    break;
-                }
-                if ( !scopeId.empty() && ScopeHasRoster( scopeId )
-                     && !RoleAtLeast( g_membership->LocalRoleFor( scopeId ),
-                                      gcs::chat::ROLE_MEMBER ) )
-                {
-                    PostErrorNotice( "send_text rejected: member permission required in scope '"
-                                     + scopeId + "'" ); // D-29: raw error string on the push port
-                    return GCS_ERROR_INVALID_ARGUMENT;
-                }
+                PostErrorNotice( "send_text rejected: member permission required in scope '"
+                                 + sendDenial.value() + "'" ); // D-29: raw error string on the push port
+                return GCS_ERROR_INVALID_ARGUMENT;
             }
             // D-03/D-04/D-07/D-08: delegate to the Messaging component, which
             // mints the id, stamps the sender, pushes pending -> live publish +
@@ -1511,7 +1329,7 @@ extern "C"
                 PostErrorNotice( "create_space rejected: name is empty" ); // D-29: raw error string on the push port
                 return GCS_ERROR_INVALID_ARGUMENT;
             }
-            if ( Utf8CodePointCount( createSpace.name() ) > kMaxEntityNameLength )
+            if ( gcs::EntityStore::IsNameTooLong( createSpace.name() ) )
             {
                 PostErrorNotice( "create_space rejected: name exceeds maximum length" ); // D-29: raw error string on the push port
                 return GCS_ERROR_INVALID_ARGUMENT;
@@ -1566,7 +1384,7 @@ extern "C"
                 PostErrorNotice( "create_room rejected: name is empty" ); // D-29: raw error string on the push port
                 return GCS_ERROR_INVALID_ARGUMENT;
             }
-            if ( Utf8CodePointCount( createRoom.name() ) > kMaxEntityNameLength )
+            if ( gcs::EntityStore::IsNameTooLong( createRoom.name() ) )
             {
                 PostErrorNotice( "create_room rejected: name exceeds maximum length" ); // D-29: raw error string on the push port
                 return GCS_ERROR_INVALID_ARGUMENT;
@@ -1583,15 +1401,14 @@ extern "C"
             }
             // D-08/P5: a NESTED room requires Admin+ in the parent space once
             // that space has a roster (a standalone room is its own scope —
-            // anyone may create it). A pre-membership parent (no member
-            // records yet) stays ungated so legacy catalogs keep working.
+            // anyone may create it). The denial is the room-session service's;
+            // the adapter maps it onto the frozen string and code.
             const bool isStandalone = createRoom.parent_space_id().empty();
-            if ( !isStandalone && ScopeHasRoster( createRoom.parent_space_id() )
-                 && !RoleAtLeast( g_membership->LocalRoleFor( createRoom.parent_space_id() ),
-                                  gcs::chat::ROLE_ADMIN ) )
+            const auto createDenial = g_roomSession->CreateRoomDenial( createRoom.parent_space_id() );
+            if ( createDenial.has_value() )
             {
                 PostErrorNotice( "create_room rejected: admin permission required in parent space '"
-                                 + createRoom.parent_space_id() + "'" ); // D-29: raw error string on the push port
+                                 + createDenial.value() + "'" ); // D-29: raw error string on the push port
                 return GCS_ERROR_INVALID_ARGUMENT;
             }
             auto created = g_entities->CreateRoom( createRoom.name(), createRoom.parent_space_id(),
@@ -1616,7 +1433,7 @@ extern "C"
                 std::vector<unsigned char> roomKey = gcs::crypto::MintRoomKey();
                 if ( !roomKey.empty() )
                 {
-                    gcs::crypto::StoreRoomKey( "gcs/chat/" + roomId, roomKey );
+                    gcs::crypto::StoreRoomKey( gcs::RoomSession::TopicForRoomId( roomId ), roomKey );
                 }
             }
             else
@@ -1629,7 +1446,8 @@ extern "C"
                 gcs::Membership* membership = g_membership.get();
                 g_inFlight += 1;
                 lock.unlock();
-                const bool creatorOk = membership->OnScopeCreated( roomId, "gcs/chat/" + roomId,
+                const bool creatorOk = membership->OnScopeCreated( roomId,
+                                                                   gcs::RoomSession::TopicForRoomId( roomId ),
                                                                    /*isSpace=*/false )
                                            .has_value();
                 lock.lock();
@@ -1647,7 +1465,7 @@ extern "C"
             // The new room may be auto-joined (parent autoJoinRooms) — recompute
             // the derived set so RoomList reflects it (D-04, retroactive by
             // construction).
-            RefreshDerivedJoins( lock );
+            ApplyDerivedJoins( lock );
             PostToDart( BuildSpaceTreeEvent() );
             PostToDart( BuildRoomListEvent() );
             return GCS_OK;
@@ -1660,19 +1478,20 @@ extern "C"
                 PostErrorNotice( "update_space rejected: space_id and name must be non-empty" ); // D-29: raw error string on the push port
                 return GCS_ERROR_INVALID_ARGUMENT;
             }
-            if ( Utf8CodePointCount( updateSpace.name() ) > kMaxEntityNameLength )
+            if ( gcs::EntityStore::IsNameTooLong( updateSpace.name() ) )
             {
                 PostErrorNotice( "update_space rejected: name exceeds maximum length" ); // D-29: raw error string on the push port
                 return GCS_ERROR_INVALID_ARGUMENT;
             }
             // D-08/P5: config changes require Super Admin/Admin once the space
-            // has a roster (a pre-membership space stays ungated).
-            if ( ScopeHasRoster( updateSpace.space_id() )
-                 && !RoleAtLeast( g_membership->LocalRoleFor( updateSpace.space_id() ),
-                                  gcs::chat::ROLE_ADMIN ) )
+            // has a roster (a pre-membership space stays ungated). The denial
+            // is the room-session service's; the adapter maps it onto the
+            // frozen string and code.
+            const auto updateDenial = g_roomSession->UpdateSpaceDenial( updateSpace.space_id() );
+            if ( updateDenial.has_value() )
             {
                 PostErrorNotice( "update_space rejected: admin permission required for '"
-                                 + updateSpace.space_id() + "'" ); // D-29: raw error string on the push port
+                                 + updateDenial.value() + "'" ); // D-29: raw error string on the push port
                 return GCS_ERROR_INVALID_ARGUMENT;
             }
             // Full desired state, never a patch (per-key LWW replaces the whole
@@ -1695,7 +1514,7 @@ extern "C"
             }
             // An autoJoinRooms toggle changes the derived set (D-04) — recompute
             // so RoomList gains/loses the space's rooms.
-            RefreshDerivedJoins( lock );
+            ApplyDerivedJoins( lock );
             PostToDart( BuildSpaceTreeEvent() );
             PostToDart( BuildRoomListEvent() );
             return GCS_OK;
