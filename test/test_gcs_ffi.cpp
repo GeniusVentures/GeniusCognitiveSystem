@@ -743,6 +743,53 @@ namespace gcs::test
         EXPECT_TRUE( HasErrorNotice( g_pushedEvents.Take() ) );
     }
 
+    // === Phase 4.1 (04.1-04 Task 1): delegation pinned at the adapter boundary ===
+    // The join grammar and the joined predicate now live in
+    // gcs::RoomSession (src/lib); these adapter-level cases pin that the arms
+    // actually delegate — an arm that stops calling the service cannot pass
+    // them. The rank/roster denials cannot be produced here (the local wallet
+    // is always the scope creator / Super Admin, D-02 note below) and stay
+    // pinned at the lib boundary in test_gcs_room_session.cpp.
+
+    /**
+     * @brief join_topic rejects the two grammar failures the service owns —
+     *        an extra '/' segment and an overlong topic — each with
+     *        INVALID_ARGUMENT plus an ErrorNotice, and never a registration.
+     */
+    TEST_F( GcsFFI, JoinTopicRejectsExtraSlashAndOverlongTopics )
+    {
+        m_handle = InitSubscribedSession();
+        ASSERT_NE( m_handle, nullptr );
+
+        gcs::chat::GcsCommand extraSlash;
+        extraSlash.mutable_join_topic()->set_room_topic( "gcs/chat/a/b" );
+        EXPECT_EQ( PublishCommand( m_handle, extraSlash ), GCS_ERROR_INVALID_ARGUMENT );
+        EXPECT_TRUE( HasErrorNotice( g_pushedEvents.Take() ) );
+
+        // "gcs/chat/" (9 bytes) + 120 'a's = 129 bytes — one past the 128-byte
+        // cap the service enforces.
+        gcs::chat::GcsCommand overlong;
+        overlong.mutable_join_topic()->set_room_topic( "gcs/chat/" + std::string( 120, 'a' ) );
+        EXPECT_EQ( PublishCommand( m_handle, overlong ), GCS_ERROR_INVALID_ARGUMENT );
+        EXPECT_TRUE( HasErrorNotice( g_pushedEvents.Take() ) );
+    }
+
+    /**
+     * @brief send_text to a well-formed but never-joined topic is rejected —
+     *        the joined predicate is the service's, reached through the arm.
+     */
+    TEST_F( GcsFFI, SendTextRejectsUnjoinedRoom )
+    {
+        m_handle = InitSubscribedSession();
+        ASSERT_NE( m_handle, nullptr );
+
+        gcs::chat::GcsCommand sendText;
+        sendText.mutable_send_text()->set_room_topic( "gcs/chat/never-joined" );
+        sendText.mutable_send_text()->set_text( "hello" );
+        EXPECT_EQ( PublishCommand( m_handle, sendText ), GCS_ERROR_INVALID_ARGUMENT );
+        EXPECT_TRUE( HasErrorNotice( g_pushedEvents.Take() ) );
+    }
+
     // === Phase 4 (04-05 Task 3): D-02 explicit_leave term on derived joins ===
     // joined(room) = parentSpace.autoJoinRooms && !member.explicit_leave. The
     // leave arm cannot produce the explicit_leave==true case from the FFI: the
