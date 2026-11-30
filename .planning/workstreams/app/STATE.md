@@ -25,10 +25,10 @@ See: .planning/workstreams/app/PROJECT.md (updated 2026-09-22)
 
 ## Current Position
 
-Phase: 04.1 (room-session-service) — EXECUTING
-Plan: 1 of 4
-Status: Executing Phase 04.1
-Last activity: 2026-11-13 - Completed quick task 261113-gen: remove GNUS-NEO-SWARM/GQHSM (superseded by GQHSM-CPP)
+Phase: 04.1 (room-session-service) — VERIFYING
+Plan: 4 of 4
+Status: All plans executed; phase verification pending (local ctest deferred — thirdparty/SuperGenius install trees missing since Nov 9, see 04.1 deferred-items.md)
+Last activity: 2026-11-30 - Executed plan 04.1-04 (FFI handoff to RoomSession)
 
 ## Performance Metrics
 
