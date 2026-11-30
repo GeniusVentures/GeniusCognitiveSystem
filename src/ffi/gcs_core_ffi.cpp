@@ -34,7 +34,6 @@
 
 #include <spdlog/spdlog.h>
 
-#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -54,18 +53,6 @@ namespace
 {
     // Dart -> C++ ingress topic (D-27: commands are topic publishes to one topic).
     constexpr const char* kCommandTopic = "gcs/command";
-    // Maximum entity display-name length in Unicode code points (T-02-09 —
-    // matches the Dart dialog's kMaxNameLength, which counts characters, not
-    // bytes; the FFI re-validates so any client, not just the dialog, is
-    // bounded). Counted via Utf8CodePointCount so non-ASCII names keep the
-    // same effective cap on both sides of the boundary (WR-05).
-    constexpr size_t kMaxEntityNameLength = 64;
-    // Maximum message-text length in bytes at the FFI boundary (IN-08
-    // hardening). A transport-size bound, not a character contract: no Dart
-    // cap exists yet, so bytes bound the copied/serialized/persisted payload
-    // directly — 4 KiB is generous for chat text while blocking the
-    // multi-megabyte publishes the payload-narrowing guard alone permitted.
-    constexpr size_t kMaxMessageTextLength = 4096;
     // Bounded in-flight drain window on the process-exit teardown path
     // (WR-01): the exit hook may not block forever on a wedged sender, so
     // the drain gives up after this timeout and proceeds best-effort.
@@ -132,25 +119,6 @@ namespace
     // refuses to build a session while the old one is destroyed with g_mutex
     // released — the mutex no longer excludes init across the teardown joins.
     std::atomic<bool> g_tearingDown{ false };
-
-    /**
-     * \brief Counts Unicode code points in a UTF-8 string.
-     *
-     * A code point begins at every byte that is not a 0b10xxxxxx continuation
-     * byte, so the count of non-continuation bytes equals the code-point
-     * count. Mirrors the Dart dialog's character-based name cap: counting
-     * raw bytes instead would shrink the effective limit for every non-ASCII
-     * name (30 CJK characters are 90 UTF-8 bytes) and reject names the
-     * client already accepted (WR-05).
-     *
-     * \param[in] text  The UTF-8 string to count.
-     * \return The number of Unicode code points in text.
-     */
-    size_t Utf8CodePointCount( const std::string &text )
-    {
-        return static_cast<size_t>( std::count_if( text.begin(), text.end(),
-            []( unsigned char byte ) { return ( byte & 0xC0 ) != 0x80; } ) );
-    }
 
     /**
      * \brief Derives the session base path everything GCS writes calls home.
@@ -703,43 +671,6 @@ namespace
             PostErrorNotice( "live subscribe failed for room '" + roomTopic + "'" );
         }
         return liveOk;
-    }
-
-    /**
-     * \brief Whether a scope already carries a member roster (P5 gate).
-     *
-     * The P5 retroactive guards enforce the D-08 matrix only once a scope has
-     * member records — a pre-membership scope (no creator record, e.g. a
-     * Phase 2/3 catalog or a smoke topic) stays ungated so legacy flows keep
-     * working. Callers must hold g_mutex (reads g_membership).
-     *
-     * \param[in] scopeId Space id or standalone room id.
-     * \return true when the scope has at least one live member record.
-     */
-    bool ScopeHasRoster( const std::string &scopeId )
-    {
-        auto members = g_membership->MembersFor( scopeId );
-        return members.has_value() && members.value().member_size() > 0;
-    }
-
-    /**
-     * \brief Whether @p role's capability rank is at least @p minimum (D-08).
-     *
-     * The proto Role enum is ordered by DESCENDING privilege
-     * (ROLE_SUPER_ADMIN=1, ROLE_ADMIN=2, ROLE_MODERATOR=3, ROLE_MEMBER=4,
-     * ROLE_GUEST=5), so "at least @p minimum" is `role <= minimum`, NOT `>=`.
-     * ROLE_UNSPECIFIED (0) is never "at least" anything — it is excluded so a
-     * malformed role can never satisfy a write guard. The D-08 capability
-     * matrix (Admin+ config, Member+ write, Guest read-only) is expressed with
-     * this single rank predicate so no arm can invert the comparison.
-     *
-     * \param[in] role    The caller's resolved role.
-     * \param[in] minimum The minimum required role (e.g. ROLE_ADMIN).
-     * \return true when role is a concrete role of at least the minimum rank.
-     */
-    bool RoleAtLeast( gcs::chat::Role role, gcs::chat::Role minimum )
-    {
-        return role != gcs::chat::ROLE_UNSPECIFIED && role <= minimum;
     }
 
     /**
@@ -1350,37 +1281,22 @@ extern "C"
                 PostErrorNotice( "send_text rejected: room '" + sendText.room_topic() + "' is not joined" );
                 return GCS_ERROR_INVALID_ARGUMENT;
             }
-            if ( sendText.text().size() > kMaxMessageTextLength )
+            if ( gcs::Messaging::IsMessageTextTooLong( sendText.text() ) )
             {
                 PostErrorNotice( "send_text rejected: text exceeds maximum length" ); // D-29: raw error string on the push port
                 return GCS_ERROR_INVALID_ARGUMENT;
             }
             // D-08/P5: writing requires Member+ once the member scope has a
-            // roster (Guest is read-only). The member scope is the parent space
-            // for a nested room, else the standalone room itself; a smoke topic
-            // has no entity record, so the scope stays empty and the legacy
-            // path is ungated. A pre-membership scope (no roster) stays ungated.
+            // roster (Guest is read-only). The denial (its scope id) is the
+            // room-session service's — this adapter only maps it onto the
+            // frozen string and code, never re-deriving the scope, the roster
+            // test, or the rank comparison.
+            const auto sendDenial = g_roomSession->SendTextDenial( sendText.room_topic() );
+            if ( sendDenial.has_value() )
             {
-                const std::string roomId =
-                    gcs::RoomSession::RoomIdFromTopic( sendText.room_topic() );
-                std::string scopeId;
-                for ( const gcs::chat::RoomRecord& room : g_entities->Rooms() )
-                {
-                    if ( room.id() != roomId )
-                    {
-                        continue;
-                    }
-                    scopeId = room.parent_space_id().empty() ? room.id() : room.parent_space_id();
-                    break;
-                }
-                if ( !scopeId.empty() && ScopeHasRoster( scopeId )
-                     && !RoleAtLeast( g_membership->LocalRoleFor( scopeId ),
-                                      gcs::chat::ROLE_MEMBER ) )
-                {
-                    PostErrorNotice( "send_text rejected: member permission required in scope '"
-                                     + scopeId + "'" ); // D-29: raw error string on the push port
-                    return GCS_ERROR_INVALID_ARGUMENT;
-                }
+                PostErrorNotice( "send_text rejected: member permission required in scope '"
+                                 + sendDenial.value() + "'" ); // D-29: raw error string on the push port
+                return GCS_ERROR_INVALID_ARGUMENT;
             }
             // D-03/D-04/D-07/D-08: delegate to the Messaging component, which
             // mints the id, stamps the sender, pushes pending -> live publish +
@@ -1413,7 +1329,7 @@ extern "C"
                 PostErrorNotice( "create_space rejected: name is empty" ); // D-29: raw error string on the push port
                 return GCS_ERROR_INVALID_ARGUMENT;
             }
-            if ( Utf8CodePointCount( createSpace.name() ) > kMaxEntityNameLength )
+            if ( gcs::EntityStore::IsNameTooLong( createSpace.name() ) )
             {
                 PostErrorNotice( "create_space rejected: name exceeds maximum length" ); // D-29: raw error string on the push port
                 return GCS_ERROR_INVALID_ARGUMENT;
@@ -1468,7 +1384,7 @@ extern "C"
                 PostErrorNotice( "create_room rejected: name is empty" ); // D-29: raw error string on the push port
                 return GCS_ERROR_INVALID_ARGUMENT;
             }
-            if ( Utf8CodePointCount( createRoom.name() ) > kMaxEntityNameLength )
+            if ( gcs::EntityStore::IsNameTooLong( createRoom.name() ) )
             {
                 PostErrorNotice( "create_room rejected: name exceeds maximum length" ); // D-29: raw error string on the push port
                 return GCS_ERROR_INVALID_ARGUMENT;
@@ -1485,15 +1401,14 @@ extern "C"
             }
             // D-08/P5: a NESTED room requires Admin+ in the parent space once
             // that space has a roster (a standalone room is its own scope —
-            // anyone may create it). A pre-membership parent (no member
-            // records yet) stays ungated so legacy catalogs keep working.
+            // anyone may create it). The denial is the room-session service's;
+            // the adapter maps it onto the frozen string and code.
             const bool isStandalone = createRoom.parent_space_id().empty();
-            if ( !isStandalone && ScopeHasRoster( createRoom.parent_space_id() )
-                 && !RoleAtLeast( g_membership->LocalRoleFor( createRoom.parent_space_id() ),
-                                  gcs::chat::ROLE_ADMIN ) )
+            const auto createDenial = g_roomSession->CreateRoomDenial( createRoom.parent_space_id() );
+            if ( createDenial.has_value() )
             {
                 PostErrorNotice( "create_room rejected: admin permission required in parent space '"
-                                 + createRoom.parent_space_id() + "'" ); // D-29: raw error string on the push port
+                                 + createDenial.value() + "'" ); // D-29: raw error string on the push port
                 return GCS_ERROR_INVALID_ARGUMENT;
             }
             auto created = g_entities->CreateRoom( createRoom.name(), createRoom.parent_space_id(),
@@ -1563,19 +1478,20 @@ extern "C"
                 PostErrorNotice( "update_space rejected: space_id and name must be non-empty" ); // D-29: raw error string on the push port
                 return GCS_ERROR_INVALID_ARGUMENT;
             }
-            if ( Utf8CodePointCount( updateSpace.name() ) > kMaxEntityNameLength )
+            if ( gcs::EntityStore::IsNameTooLong( updateSpace.name() ) )
             {
                 PostErrorNotice( "update_space rejected: name exceeds maximum length" ); // D-29: raw error string on the push port
                 return GCS_ERROR_INVALID_ARGUMENT;
             }
             // D-08/P5: config changes require Super Admin/Admin once the space
-            // has a roster (a pre-membership space stays ungated).
-            if ( ScopeHasRoster( updateSpace.space_id() )
-                 && !RoleAtLeast( g_membership->LocalRoleFor( updateSpace.space_id() ),
-                                  gcs::chat::ROLE_ADMIN ) )
+            // has a roster (a pre-membership space stays ungated). The denial
+            // is the room-session service's; the adapter maps it onto the
+            // frozen string and code.
+            const auto updateDenial = g_roomSession->UpdateSpaceDenial( updateSpace.space_id() );
+            if ( updateDenial.has_value() )
             {
                 PostErrorNotice( "update_space rejected: admin permission required for '"
-                                 + updateSpace.space_id() + "'" ); // D-29: raw error string on the push port
+                                 + updateDenial.value() + "'" ); // D-29: raw error string on the push port
                 return GCS_ERROR_INVALID_ARGUMENT;
             }
             // Full desired state, never a patch (per-key LWW replaces the whole
