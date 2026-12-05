@@ -1,0 +1,65 @@
+---
+status: AWAITING_OWNER_DECISION
+task: 261204-pi7
+recorded: 2026-12-05
+---
+
+# Owner Approval Gate — 261204-pi7 Architecture Audit & Surgical Replan
+
+STOP. Nothing below is implemented. Full evidence: SYNTHESIS.md (48-row ledger,
+3 Blockers / 19 Warnings / 26 Info), the five A* audits, REVISED-PLAN.md. Pins:
+GCS `26077d0` / develop `42c2140` / baseline `c56bc17` / swarm `b2cb9d6` / GDA `a131d66`.
+
+## Axis 1 — Risk disposition (CR-01, CR-02, and the 19 warnings)
+
+- **CR-01** fail-open permission gate (`RoomSession::Denied()`, gcs_room_session.cpp:81-89):
+  inherited at baseline; fail-closed fix drafted in 4.1-REVIEW. Options: (a) authorize
+  gap-closure plan now — behavior change, needs the owner ruling the brief requires for
+  intentional behavior changes; (b) accept+track as known defect.
+- **CR-02** leave/delete_scope never recompute derived joins (post-leave writes still
+  succeed into auto-joined rooms; post-delete rooms become ungated): inherited; same options.
+- Recommendation in REVISED-PLAN: both route into the corrected 4.1 close-out (see axis 4)
+  as explicit, owner-authorized behavior changes with regression proofs — NOT silent fixes.
+
+## Axis 2 — Payload/format rulings (D-37..D-40)
+
+The 2026-11-04 amended rulings were **silently dropped** (A2/F-A2-01): the codec/fence/
+kind work never entered any plan; the D-40(b) phase never entered the ROADMAP. Owner must
+choose per ruling: **re-authorize** (schedule D-40(a) codec+fence in the corrected phase;
+D-38 kind migration keeps its own plan + consumer matrix), **formally descope** (record it),
+or **defer**. The D-32 freeze (C ABI, payload bytes, error strings, event order) held and
+stays in force for behavior-preserving work; any further format change needs an explicit
+owner ruling (F-A2-03 tripwire → Phase 4.4).
+
+## Axis 3 — Storage/dependency ownership (A3)
+
+Everything GCS compiles against is an **unpinned filesystem dependency** (GeniusSDK tree,
+SuperGenius + thirdparty installs) — absent locally (F-SWARM-04 configure blocker); CI is
+immune (downloads its own prebuilts). The one pinned dep (swarm @ b2cb9d6) contributes no
+compiled code and carries a semantically diverged GcsGlobalDb mirror (F-SWARM-02). Owner
+ruling needed: pin-or-bust policy for compiled-against deps (proposal in REVISED-PLAN
+axis-3 section), GQHSM pin verdict is RETAIN b2cb9d6 (audit-clean, own merits).
+
+## Axis 4 — Branch: correct-in-place vs preserve-and-replan
+
+**RECOMMENDATION (owner decides): correct-in-place on gsd/phase-04.1-room-session-service.**
+Grounds: 5 of 7 confirmed CR/WR defects are inherited-at-baseline and survive any replan;
+the 04.1 extraction itself is evidence-verified sound (freeze held, tripwire clean, 12/12
+lib suite); correct-in-place reaches the first executed adapter build (closing F-A5-01,
+the only real gap) soonest. 04.1 change groups: 10 RETAIN · 1 RETAIN+REFACTOR
+(gcs_room_session — kTopicNamespace becomes the single "gcs/chat/" home) · 1
+RETAIN-with-amendment · 0 DISCARD.
+
+## Sequencing after approval (from REVISED-PLAN; provisional)
+
+4.1 close-out (corrected, with CR-01/CR-02 authorized changes + first executed adapter
+build on CI) → 4.2 KEEP+RESHAPE → 4.3 KEEP+RESHAPE (Dart single-homing re-based on
+native-computed capabilities) → 4.4 KEEP+RESHAPE (tripwire rehome). No new phase proposed
+except the D-40(b) option on axis 2. Codex review: BLOCKED (fail-closed) — brief preserved
+in CODEX-REVIEW.md for manual execution.
+
+## Approval line
+
+Owner marks each axis: APPROVE / APPROVE-WITH-CHANGES / REJECT, and states the D-37..40
+per-ruling disposition. Implementation may not start until this file carries the owner's
+ruling.
