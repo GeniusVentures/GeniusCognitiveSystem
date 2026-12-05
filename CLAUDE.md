@@ -10,6 +10,7 @@ Constraints,
 - Single responsibility: if you describe it with "and", split it. Names say intent; comments say why.
 - Depend on contracts: domain code takes and returns plain values; never imports Flask, request or templates.
 - Composition over inheritance · open/closed only where change has happened twice · Demeter (no a.b.c.d) · fail fast (validate at edges, never swallow errors) · optimize for deletion · boring tech.
+  
 
 The hard invariants (never violate):
 
@@ -310,3 +311,98 @@ Before declaring C++ work complete:
 Never claim a check passed unless it was actually run.
 
 If a required check cannot be run, state exactly which check was not run and why.
+
+## CI Policy: No Blind Reruns (MANDATORY)
+
+**CI runners are limited, costly resources. Never waste runner time on builds that have no verified reason to succeed.**
+
+This policy applies to all GitHub Actions workflows, including self-hosted Windows (`sh-win11`), Azure ARM, and other runners.
+
+### 1. Never rerun CI to diagnose a failure
+
+- **NEVER** use `gh run rerun --failed`, `gh run rerun --all`, or GitHub's "Re-run all jobs" as a diagnostic tool.
+- **NEVER** rerun a failed build just to see whether it passes this time.
+- **NEVER** assume a merged fix will appear in a rerun of an existing workflow.
+- **NEVER** trigger expensive builds before checking the failure and the source being built.
+- Do not run multiple CI attempts while guessing at fixes.
+
+### 2. Diagnose failures before taking action
+
+When a CI job fails:
+
+1. Retrieve the failed job's logs using `gh run view <run-id> --log-failed`.
+2. Identify the exact compiler error, test failure, missing dependency, or infrastructure problem.
+3. Locate the relevant code and determine the cause.
+4. Identify the specific fix and its commit SHA.
+5. Verify that the fix addresses the observed failure.
+6. Confirm that the fix exists in the **exact commit or merge ref** that the next build will check out.
+
+Use local builds, targeted tests, static analysis, or code inspection whenever practical. Prefer these over consuming remote runner time.
+
+### 3. Verify the actual build ref
+
+**GitHub Actions reruns use the original run's commit and ref.**
+
+For `pull_request` workflows:
+
+- GitHub commonly builds a synthetic merge commit combining the PR branch and its base branch.
+- A rerun uses the original workflow's SHA and ref, not a newly updated merge.
+- Merging a fix into the base branch does not make that fix available to an earlier run's rerun.
+- When the original merge ref lacks a fix, update the PR branch and push it to trigger a fresh workflow run.
+
+Before rerunning, inspect the workflow's checkout behavior and determine the actual commit it will build. Do not rely solely on the current state of the base branch or the PR.
+
+Where commit ancestry applies, verify inclusion with:
+
+`git merge-base --is-ancestor <fix-sha> <build-sha>`
+
+An exit code of `0` confirms that the fix commit is an ancestor of the build commit. If the fix was cherry-picked or applied differently, inspect the actual source contents instead.
+
+**If the fix cannot be confirmed in the build ref, STOP. Do not rerun.**
+
+### 4. Use the smallest possible CI workload
+
+Once the fix and build ref have been verified:
+
+- Prefer local validation before invoking CI.
+- Run only the affected tests or jobs when possible.
+- For source-code fixes, trigger a fresh run containing the fix rather than rerunning an obsolete workflow.
+- For confirmed transient infrastructure failures, retry only the affected job, and only when evidence supports a retry.
+- Avoid restarting successful jobs or unrelated matrix entries.
+- Do not launch overlapping builds for the same change without a clear reason.
+
+A transient failure is not permission to retry blindly. If its cause remains unknown, ask before spending more runner time.
+
+### 5. Report evidence before triggering a build
+
+Before starting another CI attempt, establish:
+
+- **Failure:** The specific error from the failed job.
+- **Cause:** Why the previous attempt failed.
+- **Fix:** What changed and which commit contains it.
+- **Build ref:** The commit or merge SHA the next workflow will use.
+- **Verification:** Evidence that the fix is present in that ref.
+- **Scope:** The minimum jobs required to validate the change.
+
+If any critical detail is missing, investigate further rather than starting a build.
+
+### 6. Resource conservation is a priority
+
+Self-hosted CI runners consume real hardware, compute time, electricity, and developer capacity. A failed build may waste 4–13 minutes or more per job.
+
+Treat runner time as a limited resource:
+
+- Minimize redundant compilation.
+- Avoid duplicate or speculative workflows.
+- Reuse valid test results where appropriate.
+- Prefer targeted tests over full matrix builds during development.
+- Cancel obsolete runs when safe and appropriate.
+- Never use remote CI as a substitute for basic local troubleshooting.
+
+### Absolute rule
+
+**NO VERIFIED FIX IN THE BUILD REF = NO CI RERUN.**
+
+For a proven infrastructure failure, a single targeted retry may be justified. Otherwise, diagnose locally, correct the source, verify the exact build ref, and only then trigger the smallest necessary CI workload.
+
+When uncertain, stop and report the findings instead of consuming runner resources.
