@@ -15,14 +15,16 @@ Decimal phases appear between their surrounding integers in numeric order.
 
 **Inserted milestone v1.0.1 (Coupling Remediation):** Phases 4.1–4.4 execute between Phase 4 and Phase 5. Phase 4 is complete; v1.0 Phases 5–7 remain planned and resume after v1.0.1.
 
+*Owner ruling 2026-12-08 at the pi7 four-axis gate: D-40(b) — the inserted codecs+kinds phase between 4.1 and 4.2 — is FORMALLY DESCOPED and will not be inserted; D-37's remaining per-domain codecs land in Phase 4.4; D-38's FNV-1a kind migration is deferred to the Backlog section below.*
+
 - [x] **Phase 1: Foundation** - C++ core scaffolding, GlobalDB CRDT integration, FFI bridge to Flutter, and cross-platform CI/CD (macOS, Linux, Windows, iOS, Android)
 - [x] **Phase 2: Spaces & Rooms** - Space and room creation with configurable inheritance (completed 2026-09-19)
 - [x] **Phase 3: Messaging** - Real-time text messaging with CRDT sync across participants (completed 2026-09-24)
 - [x] **Phase 4: Membership & Invites** - Roles, capability tokens, and permission model (completed 2026-10-21)
 - [x] **Phase 4.1: Room-Session Service (INSERTED)** - Joined-room state, the composed join predicate, the role gates, and topic grammar move from the FFI into a `src/lib` room-session service (completed 2026-11-30)
-- [ ] **Phase 4.2: Storage & Prefix Single-Homing (INSERTED)** - `Membership::Approve` reads through `EntityStore`; the `"gcs/chat/"` prefix has one C++ definition
+- [ ] **Phase 4.2: Storage & Prefix Single-Homing (INSERTED)** - `Membership::Approve` reads through `EntityStore`; the `"gcs/chat/"` prefix has one C++ definition; WR-05 receive-funnel gating for evicted/left rooms (owner ruling 2026-12-08, sequenced after CR-02's derived-join recompute)
 - [ ] **Phase 4.3: Dart Predicate Single-Homing (INSERTED)** - Capability and dormancy predicates have one Dart home
-- [ ] **Phase 4.4: Enforcement Gate (INSERTED)** - Canonical-payload tripwire plus a lib-only test target that drives the room lifecycle without `gcs_ffi`
+- [ ] **Phase 4.4: Enforcement Gate (INSERTED)** - Canonical-payload tripwire plus a lib-only test target that drives the room lifecycle without `gcs_ffi`; remaining per-domain codecs — the D-37 remainder after 04.1's RoomSession codec (owner ruling 2026-12-08)
 - [ ] **Phase 5: Moderation** - Message tombstones, kick/ban, and admin approval flows
 - [ ] **Phase 6: GCS Bot** - Bot participant with auto-answer policies and Expert Model routing
 - [ ] **Phase 7: Discovery** - Public space lobby and private space isolation
@@ -289,6 +291,8 @@ Plans:
 
 *Route: single-home in Dart. The push-computed-flags alternative would add proto fields and change event payload bytes, which the milestone's behavior-preserving gate forbids.*
 
+*Ruling note (2026-12-08, pi7 axis 4): resolved — C++ computes, Dart renders; D-03 native creator-only Super-Admin immunity is enforced natively; any additive proto-field push requires its own narrow owner proposal.*
+
 **Plans**: TBD
 
 ### Phase 4.4: Enforcement Gate (INSERTED)
@@ -303,6 +307,8 @@ Plans:
   3. The room-session service's tests run in the lib-only target, not only in FFI-level tests.
   4. A canonical-payload tripwire compares the production member/entity canonical payload builders with the test-helper mirrors; a change to either side alone makes the test fail. The production builders are reachable from the lib-only target without the FFI.
   5. Full regression is green and behavior is unchanged: every registered ctest test passes (13/13 pre-existing plus the new lib-only target) and the Flutter suite passes; error results, event ordering, and event payloads are identical.
+
+*Ruling note (2026-12-08, pi7 axes 2/4): 4.4 gains the remaining per-domain codecs (D-37 remainder; proto types stay out of the domain API) and anchors the canonical-payload tripwire — any further payload/format change routes to the owner before scheduling (F-A2-03).*
 
 **Plans**: TBD
 
@@ -351,6 +357,10 @@ Plans:
 
 **Plans**: TBD
 **UI hint**: yes
+
+## Backlog
+
+- **D-38 — FNV-1a domain-prefixed kind migration** replacing the proto oneof discriminator; deferred to backlog by owner ruling 2026-12-08 (pi7 axis 2); requires a consumer matrix and a compatibility plan before scheduling; D-32's wire freeze stays in force until an explicit owner ruling re-opens it.
 
 ## Progress
 

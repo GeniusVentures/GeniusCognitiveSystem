@@ -1,7 +1,8 @@
 ---
-status: AWAITING_OWNER_DECISION
+status: RULED-IMPLEMENTATION-GATED
 task: 261204-pi7
 recorded: 2026-12-05
+ruled: 2026-12-08
 ---
 
 # Owner Approval Gate — 261204-pi7 Architecture Audit & Surgical Replan
@@ -63,3 +64,23 @@ in CODEX-REVIEW.md for manual execution.
 Owner marks each axis: APPROVE / APPROVE-WITH-CHANGES / REJECT, and states the D-37..40
 per-ruling disposition. Implementation may not start until this file carries the owner's
 ruling.
+
+## Owner Rulings (2026-12-08)
+
+Ruled 2026-12-08 on all four axes; recorded by quick task 261208-i0x; canonical full text
+of record is ../261208-i0x-record-261204-pi7-owner-rulings-and-exec/261208-i0x-RULINGS-VERBATIM.md
+(pre-written from the invoking command) — the axis headlines below are quoted from that
+artifact, and WHERE ANY WORDING DIFFERS OR IS COMPRESSED, THE VERBATIM ARTIFACT GOVERNS.
+
+- 1. Risk — APPROVE-WITH-CHANGES. CR-01 and CR-02 belong in the 04.1 close-out and are required before merge to develop.
+- 2. Payload and format — APPROVE-WITH-CHANGES.
+- 3. Storage and dependencies — APPROVE-WITH-CHANGES.
+- 4. Branch — APPROVE. Correct 04.1 in place and target develop.
+
+Gate consequence: implementation gate CLOSED per the owner's execution order —
+"If the independent review or baseline cannot run, record the exact blocker and leave the implementation gate closed."
+Codex review BLOCKED (re-probed firsthand 2026-12-08, evidence in 261204-pi7-CODEX-REVIEW.md);
+CI baseline deliberately NOT triggered (its only consumer, the source changes, is gated
+shut; a matrix run now would age before the gate can open — no-blind-runs doctrine).
+Consequence: no source changes, no PR, no CI until Codex runs the preserved brief and
+the baseline is then triggered; blockers recorded in 261208-i0x-SUMMARY.md.
