@@ -21,6 +21,16 @@ No Codex CLI binary and no `~/.codex/config.toml` on this machine. Per the plan'
 Task 7 fail-closed protocol and the codex-review skill doctrine, no verdict is
 fabricated; the independent review did NOT run.
 
+### Re-probe (2026-12-08, firsthand — quick task 261208-i0x)
+
+- `command -v codex` → not found (exit 1); no `~/.codex/config.toml`.
+- Same result as the 2026-12-05 probe.
+- The independent review therefore remains BLOCKED and the implementation gate stays
+  closed per the owner's execution order.
+- CI baseline deliberately NOT triggered on 2026-12-08 because its only consumer (the
+  source changes) is gated shut and a matrix run now would age before the gate can open
+  (no-blind-reruns / runner-cost doctrine).
+
 ## What independent verification DID occur (scope-honest)
 
 - The **plan-checker** (fresh context, read-only) live-verified 15+ plan anchors

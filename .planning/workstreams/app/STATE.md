@@ -3,9 +3,9 @@ gsd_state_version: 1.0
 milestone: v1.0.1
 milestone_name: Coupling Remediation
 status: executing
-stopped_at: "Phase 4.1 context amended 2026-11-04 (D-37 rev2 codec shape, D-38 Fnv1a namespaced kinds replace oneof, D-39 lib→FFI fence pulled into 04.1-04, D-40 split into 04.1 tail + new inserted phase). Next: REPLAN 04.1-04 (handoff + RoomSession codec + fence, behavior-preserving), then insert the new codecs+kinds phase into ROADMAP and plan it."
-last_updated: "2026-11-05T00:16:53.657Z"
-last_activity: 2026-11-04 -- Phase 04.1 execution started
+stopped_at: "owner ruled 2026-12-08 at the pi7 four-axis gate (OWNER-GATE flipped to RULED-IMPLEMENTATION-GATED; verbatim record 261208-i0x-RULINGS-VERBATIM.md); implementation gate CLOSED — Codex CLI absent (re-probed 2026-12-08), CI baseline deliberately not triggered (no-blind-runs); ROADMAP reconciled (D-40(b) descope, D-38 backlog, WR-05 into 4.2, 4.3 resolution, 4.4 codecs+tripwire); next: run the preserved Codex brief (261204-pi7-CODEX-REVIEW.md) and the CI baseline of the unmodified adapter, then execute the corrected 04.1 close-out (CR-01/CR-02 + first executed adapter build)"
+last_updated: "2026-12-08T21:19:14.000Z"
+last_activity: 2026-12-08 -- pi7 owner rulings recorded; implementation gate closed
 progress:
   total_phases: 11
   completed_phases: 4
@@ -27,7 +27,7 @@ See: .planning/workstreams/app/PROJECT.md (updated 2026-09-22)
 
 Phase: 04.1 (room-session-service) — VERIFYING
 Plan: 4 of 4
-Status: All plans executed; phase verification pending (local ctest deferred — thirdparty/SuperGenius install trees missing since Nov 9, see 04.1 deferred-items.md)
+Status: Owner ruled 2026-12-08 at the pi7 four-axis gate — implementation gate CLOSED (Codex CLI absent, re-probed 2026-12-08; CI baseline deliberately not triggered); ROADMAP reconciled; next: run the preserved Codex brief and the CI baseline, then the corrected 04.1 close-out (CR-01/CR-02 + first executed adapter build)
 Last activity: 2026-11-30 - Executed plan 04.1-04 (FFI handoff to RoomSession)
 
 ## Performance Metrics
