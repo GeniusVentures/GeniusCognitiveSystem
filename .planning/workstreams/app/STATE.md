@@ -204,6 +204,7 @@ None yet.
 |---|-------------|------|--------|-----------|
 | 260922-gev | Audit frontend/scaffold separation of concerns vs genius-ai-boss pattern | 2026-09-22 | 846c7c1 | [260922-gev-audit-frontend-scaffold-separation-of-co](../quick/260922-gev-audit-frontend-scaffold-separation-of-co/) |
 | 261113-gen | Remove GNUS-NEO-SWARM/GQHSM submodule (C# editor/library superseded by Super-Genius/GQHSM-CPP) | 2026-11-13 | ccee37b | [261113-gen-need-to-remove-gnus-neo-swarm-gqhsm-beca](../quick/261113-gen-need-to-remove-gnus-neo-swarm-gqhsm-beca/) |
+| 261208-i0x | Record pi7 owner rulings verbatim; reconcile ROADMAP/STATE/4.2–4.4 docs; implementation gate closed (Codex absent) | 2026-12-08 | 9c09f0e | [261208-i0x-record-261204-pi7-owner-rulings-and-exec](../quick/261208-i0x-record-261204-pi7-owner-rulings-and-exec/) |
 
 ## Deferred Items
 
