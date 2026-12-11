@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.0.1
 milestone_name: Coupling Remediation
 status: executing
-stopped_at: "owner ruled 2026-12-08 at the pi7 four-axis gate (OWNER-GATE flipped to RULED-IMPLEMENTATION-GATED; verbatim record 261208-i0x-RULINGS-VERBATIM.md); implementation gate CLOSED — Codex CLI absent (re-probed 2026-12-08), CI baseline deliberately not triggered (no-blind-runs); ROADMAP reconciled (D-40(b) descope, D-38 backlog, WR-05 into 4.2, 4.3 resolution, 4.4 codecs+tripwire); next: run the preserved Codex brief (261204-pi7-CODEX-REVIEW.md) and the CI baseline of the unmodified adapter, then execute the corrected 04.1 close-out (CR-01/CR-02 + first executed adapter build)"
-last_updated: "2026-12-08T21:19:14.000Z"
-last_activity: 2026-12-08 -- pi7 owner rulings recorded; implementation gate closed
+stopped_at: "pi7 Codex review COMPLETED 2026-12-10 (d07bab2, CHANGES-REQUIRED, 5 validated findings — all scope-reconciliation); reconciled execution scope written as 04.1-05-PLAN.md (2026-12-11); CI baseline of the unmodified audited adapter dispatched 2026-12-11 (run 48860238199, workflow_dispatch on gsd/phase-04.1-room-session-service @ 26077d0 — byte-identical source to HEAD, diff is .planning/-only); gate opens in 04.1-05 Task 0 when the baseline outcome + dependency inputs are recorded, then execute CR-01 / CR-02 / D-37 codec / D-39 fence in small commits"
+last_updated: "2026-12-11T19:45:00.000Z"
+last_activity: 2026-12-11 -- Codex verdict recorded (d07bab2); scope reconciled as 04.1-05; CI baseline dispatched
 progress:
   total_phases: 11
   completed_phases: 4
-  total_plans: 49
+  total_plans: 50
   completed_plans: 48
   percent: 36
 ---
@@ -25,9 +25,9 @@ See: .planning/workstreams/app/PROJECT.md (updated 2026-09-22)
 
 ## Current Position
 
-Phase: 04.1 (room-session-service) — VERIFYING
-Plan: 4 of 4
-Status: Owner ruled 2026-12-08 at the pi7 four-axis gate — implementation gate CLOSED (Codex CLI absent, re-probed 2026-12-08; CI baseline deliberately not triggered); ROADMAP reconciled; next: run the preserved Codex brief and the CI baseline, then the corrected 04.1 close-out (CR-01/CR-02 + first executed adapter build)
+Phase: 04.1 (room-session-service) — VERIFYING (owner-ruled close-out pending)
+Plan: 5 of 5 (04.1-05 close-out)
+Status: Codex review recorded 2026-12-10 (CHANGES-REQUIRED, findings reconciled); execution scope = 04.1-05-PLAN.md; CI baseline run 48860238199 in flight on the unmodified audited adapter @ 26077d0; gate opens when Task 0 records baseline evidence, then CR-01/CR-02/D-37/D-39 land as four reviewable commits with the full matrix on the PR head
 Last activity: 2026-11-30 - Executed plan 04.1-04 (FFI handoff to RoomSession)
 
 ## Performance Metrics

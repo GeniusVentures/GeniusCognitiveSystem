@@ -252,7 +252,7 @@ Plans:
   4. Room-topic grammar, topic/name/message length limits, and topic↔id derivation have a single definition in `src/lib`, referenced by the adapter.
   5. Full regression is green and behavior is unchanged: `ctest --test-dir build/OSX/Debug` passes 13/13 (plus the new lib-only room-session suite) and the Flutter suite (`flutter test` in `src/app`) passes; the joined set, pushed event sequence/payloads, and error results are identical to the pre-phase baseline.
 
-**Plans:** 4/4 plans complete
+**Plans:** 4/5 plans complete (Wave 5 = owner-ruled close-out)
 
 Plans:
 
@@ -260,6 +260,7 @@ Plans:
 - [x] 04.1-02-PLAN.md — Wave 2 (depends: 04.1-01) — `src/lib/gcs_room_session.hpp/.cpp`: registry, listen-then-broadcast join, derived recompute + leave term + eviction, three permission denials
 - [x] 04.1-03-PLAN.md — Wave 3 (depends: 04.1-02) — `test/test_gcs_room_session.cpp` lib-only suite (no `gcs_ffi`) + shared key-wrap seam double; full regression
 - [x] 04.1-04-PLAN.md — Wave 4 (depends: 04.1-03) — FFI handoff: install RoomSession at init, delegate join/send/derived/gates, delete registry globals, grammar helpers, rank/roster helpers, and name/text caps
+- [ ] 04.1-05-PLAN.md — Wave 5 (depends: 04.1-04) — Owner-ruled close-out (2026-12-08 rulings, Codex-validated scope 2026-12-10): CR-01 fail-closed roster-read gate; CR-02 derived-join recompute on leave and deletion-taking-effect incl. approval-completed deletion (appended RoomList = the recorded D-32 exception); D-37 RoomSession codec; D-39 compiler-enforced lib→FFI include fence + negative compile check; baseline-then-final-head acceptance gate
 
 ### Phase 4.2: Storage & Prefix Single-Homing (INSERTED)
 
