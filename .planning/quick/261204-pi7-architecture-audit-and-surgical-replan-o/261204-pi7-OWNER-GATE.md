@@ -1,11 +1,31 @@
 ---
-status: RULED-IMPLEMENTATION-GATED
+status: IMPLEMENTATION_GATE_OPEN
 task: 261204-pi7
 recorded: 2026-12-05
 ruled: 2026-12-08
+opened: 2026-12-11
 ---
 
 # Owner Approval Gate — 261204-pi7 Architecture Audit & Surgical Replan
+
+## Gate OPENED (2026-12-11) — both opening conditions satisfied
+
+Per the owner's EXECUTION AND VERIFICATION order (verbatim in 261208-i0x-RULINGS-VERBATIM.md)
+and the Codex review's gate consequence (261204-pi7-CODEX-REVIEW.md):
+
+1. **Independent review completed and recorded** — Codex run 2026-12-10, verdict
+   CHANGES-REQUIRED with 5 validated findings (commit d07bab2); the reconciled execution
+   scope answering all five is `04.1-05-PLAN.md` (rev 2), architecture-reviewed with
+   VERIFICATION PASSED (`4.1-ARCHITECTURE-REVIEW.md`, phase directory).
+2. **Unmodified-adapter CI baseline recorded** — run 48860238199 (workflow_dispatch on this
+   branch @ 26077d0): OSX / Linux x86_64 / Windows Release lanes each 14/14 tests passed
+   including the Dart native-port leg; dependency inputs recorded; evidence and the
+   ref-equivalence decision in `04.1-05-SUMMARY.md` (phase directory). F-A5-01 closed.
+
+Execution proceeds per 04.1-05-PLAN.md (CR-01 → CR-02 → D-37 codec → D-39 fence → final-head
+gate → draft PR against develop; merge stays with the owner). The 2026-12-08 rulings remain
+canonical for everything below.
+
 
 STOP. Nothing below is implemented. Full evidence: SYNTHESIS.md (48-row ledger,
 3 Blockers / 19 Warnings / 26 Info), the five A* audits, REVISED-PLAN.md. Pins:
