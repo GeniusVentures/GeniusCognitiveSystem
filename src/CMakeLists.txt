@@ -8,6 +8,7 @@ add_library(gcs_core
         lib/gcs_messaging.cpp
         lib/gcs_membership.cpp
         lib/gcs_room_session.cpp
+        lib/gcs_room_session_codec.cpp
 )
 
 target_include_directories(gcs_core PUBLIC

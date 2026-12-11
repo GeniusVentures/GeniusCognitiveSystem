@@ -25,6 +25,7 @@
 #include "lib/gcs_entity_store.hpp"
 #include "lib/gcs_membership.hpp"
 #include "lib/gcs_room_session.hpp"
+#include "lib/gcs_room_session_codec.hpp"
 #include "gcs_storage/common/logging.hpp"
 #include "gcs_storage/common/test_env.hpp"
 
@@ -475,17 +476,16 @@ namespace
      *
      * Callers must hold g_mutex (reads g_roomSession); the service serializes
      * its own registry snapshot, so this read never blocks a join in flight.
+     * The payload construction itself lives in the RoomSession codec (D-37,
+     * 04.1-05) — the adapter only wraps the codec's output into the event
+     * envelope, byte-identically to the construction it replaced.
      *
      * \return A GcsEvent envelope carrying the RoomList.
      */
     gcs::chat::GcsEvent BuildRoomListEvent()
     {
         gcs::chat::GcsEvent event;
-        gcs::chat::RoomList* roomList = event.mutable_room_list();
-        for ( const std::string& topic : g_roomSession->JoinedTopics() )
-        {
-            roomList->add_room_topic( topic );
-        }
+        *event.mutable_room_list() = gcs::EncodeRoomList( g_roomSession->JoinedTopics() );
         return event;
     }
 

@@ -19,9 +19,12 @@
 #include "lib/gcs_entity_store.hpp"
 #include "lib/gcs_membership.hpp"
 #include "lib/gcs_room_session.hpp"
+#include "lib/gcs_room_session_codec.hpp"
 #include "test_gcs_member_helpers.hpp"
 #include "test_graphsync_network.hpp"
 #include "test_wait_condition.hpp"
+
+#include "proto/gcs_chat.pb.h"
 
 #include <algorithm>
 #include <chrono>
@@ -737,5 +740,35 @@ namespace gcs::test
         const std::optional<std::string> updateDenial = session.UpdateSpaceDenial( spaceId );
         ASSERT_TRUE( updateDenial.has_value() );
         EXPECT_EQ( updateDenial.value(), spaceId );
+    }
+
+    /**
+     * @brief Test 14 (D-37, 04.1-05 Task 3): the RoomSession codec is the ONE
+     *        protobuf translation for the domain — byte-identical to the
+     *        proto-canonical construction, order-preserving, and empty-safe.
+     *        The codec header forward-declares the proto type, so this domain
+     *        suite still compiles with no generated header through it.
+     */
+    TEST_F( GcsRoomSessionTest, CodecEncodesRoomListByteIdentically )
+    {
+        const std::vector<std::string> topics{ "gcs/chat/smoke-test",
+                                               "gcs/chat/smoke-test-2",
+                                               "gcs/chat/room-x" };
+
+        const gcs::chat::RoomList encoded = gcs::EncodeRoomList( topics );
+
+        gcs::chat::RoomList reference;
+        reference.add_room_topic( "gcs/chat/smoke-test" );
+        reference.add_room_topic( "gcs/chat/smoke-test-2" );
+        reference.add_room_topic( "gcs/chat/room-x" );
+
+        ASSERT_EQ( encoded.room_topic_size(), 3 );
+        EXPECT_EQ( encoded.SerializeAsString(), reference.SerializeAsString() );
+        EXPECT_EQ( encoded.room_topic( 0 ), "gcs/chat/smoke-test" );
+        EXPECT_EQ( encoded.room_topic( 2 ), "gcs/chat/room-x" );
+
+        const gcs::chat::RoomList empty = gcs::EncodeRoomList( {} );
+        EXPECT_EQ( empty.room_topic_size(), 0 );
+        EXPECT_TRUE( empty.SerializeAsString().empty() );
     }
 } // namespace gcs::test

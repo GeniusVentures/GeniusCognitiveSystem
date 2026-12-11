@@ -30,6 +30,7 @@
 #include "lib/gcs_entity_store.hpp"
 #include "lib/gcs_membership.hpp"
 #include "lib/gcs_room_session.hpp"
+#include "lib/gcs_room_session_codec.hpp"
 
 // Vendored Dart API_DL headers (reached through gcs_ffi's PUBLIC src/ include
 // dir): the fake-table seam lets the pushed GcsEvent bytes land in a process
@@ -1323,6 +1324,40 @@ namespace gcs::test
         sendText.mutable_send_text()->set_room_topic( roomTopic );
         sendText.mutable_send_text()->set_text( "after" );
         EXPECT_EQ( PublishCommand( m_handle, sendText ), GCS_ERROR_INVALID_ARGUMENT );
+    }
+
+    /**
+     * @brief D-37 (04.1-05 Task 3): the adapter's pushed RoomList event bytes
+     *        are exactly the codec's canonical encoding — pinned on the
+     *        deterministic fresh-session projection (the two smoke topics in
+     *        registration order). No proto or C-ABI input changed in the codec
+     *        move, so the payload bytes and the generated bindings are
+     *        byte-identical by construction; this golden pins the payload half.
+     */
+    TEST_F( GcsFFI, PushedRoomListBytesMatchTheCodecEncoding )
+    {
+        EXPECT_TRUE( InstallFakeApiDlTable() );
+        m_handle = InitSession();
+        ASSERT_NE( m_handle, nullptr );
+        ASSERT_EQ( gcs_subscribe( m_handle, kEventTopic, kFakeDartPort ), GCS_OK );
+
+        const auto events = g_pushedEvents.Take();
+        std::optional<std::string> roomListBytes;
+        for ( const std::string &eventBytes : events )
+        {
+            gcs::chat::GcsEvent event;
+            if ( event.ParseFromString( eventBytes ) && event.has_room_list() )
+            {
+                roomListBytes = eventBytes;
+            }
+        }
+        ASSERT_TRUE( roomListBytes.has_value() );
+
+        const std::vector<std::string> smokeTopics{ gcs::RoomSession::kSmokeTopicA,
+                                                    gcs::RoomSession::kSmokeTopicB };
+        gcs::chat::GcsEvent reference;
+        *reference.mutable_room_list()      = gcs::EncodeRoomList( smokeTopics );
+        EXPECT_EQ( roomListBytes.value(), reference.SerializeAsString() );
     }
 
 } // namespace gcs::test
