@@ -172,14 +172,30 @@ gcs_test(test_gcs_ffi        test_gcs_ffi.cpp        "gcs_ffi;gcs_proto" OWN_MAI
 # dylib's exports — no additional libraries are linked (linking gcs_core here
 # would embed a second SuperGenius static chain and trip the MNN duplicate
 # registry on ELF Debug lanes).
-target_include_directories(test_gcs_ffi PRIVATE "${GENIUSSDK_DIR}/src")
-# The CR-02 adapter regressions include lib headers, whose vendored
-# gcs_storage/common/error.hpp pulls libp2p's outcome header. gcs_storage's
-# own PUBLIC export of that include dir is NOT linked here (linking it would
-# embed the SuperGenius static chain and trip the MNN duplicate registry on
-# ELF Debug lanes), so the one header path the test needs is declared
-# directly — mirroring the directory gcs_storage itself exports.
-target_include_directories(test_gcs_ffi PRIVATE "${THIRDPARTY_BUILD_DIR}/libp2p/include")
+# The CR-02 adapter regressions include lib headers (CoreSession seeding,
+# EntityStore/Membership construction, the shared member-payload builder),
+# whose vendored common/ headers and the CoreSession chain need the same
+# third-party include dirs gcs_storage exports for exactly this purpose.
+# gcs_storage is NOT linked (that would embed the SuperGenius static chain
+# into the exe — the documented ELF-Debug MNN duplicate-registry hazard);
+# the interface DIRECTORIES are declared instead, mirroring
+# src/lib/gcs_storage/CMakeLists.txt plus gcs_core's spdlog/fmt/OpenSSL
+# includes. The C++ symbols themselves resolve from the gcs_ffi dylib's
+# exports.
+target_include_directories(test_gcs_ffi PRIVATE
+    "${GENIUSSDK_DIR}/src"
+    "${THIRDPARTY_BUILD_DIR}/boost/build/include"
+    "${THIRDPARTY_BUILD_DIR}/ipfs-pubsub/include"
+    "${THIRDPARTY_BUILD_DIR}/ipfs-lite-cpp/include"
+    "${THIRDPARTY_BUILD_DIR}/libp2p/include"
+    "${THIRDPARTY_BUILD_DIR}/wallet-core/include"
+    "${THIRDPARTY_BUILD_DIR}/spdlog/include"
+    "${THIRDPARTY_BUILD_DIR}/fmt/include"
+    "${THIRDPARTY_BUILD_DIR}/openssl/build/include"
+    "${SUPERGENIUS_BUILD_DIR}/SuperGenius/include"
+    "${SUPERGENIUS_BUILD_DIR}/SuperGenius/include/evmrelay"
+    "${MNN_INCLUDE_DIR}"
+)
 # CR-01 regression (01 code review): two init/send/shutdown cycles against the
 # SAME db_path — session A's persisted records must survive session B. Own
 # binary for the same reason as test_gcs_global_db_sdk (GeniusSDKInit toggles
