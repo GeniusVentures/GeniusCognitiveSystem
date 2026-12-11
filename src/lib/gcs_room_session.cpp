@@ -66,22 +66,28 @@ namespace gcs
         /**
          * @brief Whether a scope's rank gate denies the required minimum (D-08).
          *
-         * The ONE gate expression: a scope with no roster stays ungated (the
-         * pre-membership legacy path), otherwise the local role must be at least
-         * the minimum. Every denial routes through here so the roster test and
-         * the rank comparison exist exactly once (T-4.1-06). File-private and a
-         * free function so chat::Role never appears in the public header.
+         * The ONE gate expression: a failed roster scan denies (CR-01, 04.1-05 —
+         * a read error must never fail open), a scope with no roster stays
+         * ungated (the pre-membership legacy path), otherwise the local role
+         * must be at least the minimum. Every denial routes through here so the
+         * roster test and the rank comparison exist exactly once (T-4.1-06).
+         * File-private and a free function so chat::Role never appears in the
+         * public header.
          *
          * @param[in] membership The roster authority.
          * @param[in] scopeId    Space id or standalone room id.
          * @param[in] minimum    Minimum required role.
-         * @return true when the scope has a roster and the local role is below
-         *         the minimum.
+         * @return true when the roster scan fails (fail closed), or the scope
+         *         has a roster and the local role is below the minimum.
          */
         bool Denied( const Membership &membership, const std::string &scopeId, chat::Role minimum )
         {
             const auto members = membership.MembersFor( scopeId );
-            if ( !members.has_value() || members.value().member_size() == 0 )
+            if ( !members.has_value() )
+            {
+                return true; // CR-01: a failed roster scan denies — never fail open
+            }
+            if ( members.value().member_size() == 0 )
             {
                 return false; // pre-membership scope stays ungated
             }

@@ -91,11 +91,12 @@ public:
   using VerifyIssuerFn = std::function<outcome::result<bool>(
       const std::string &issuer, const std::string &payload,
       const std::string &signature)>;
-  /// Member-scan callable (key prefix -> raw key/value pairs) used by
-  /// AdminCount. Empty means CoreSession::QueryKeyValues (production); the
-  /// narrow seam exists so the fail-closed scan branch of the approval gate is
-  /// exercisable without a broken store, and must not replace any other
-  /// session call.
+  /// Member-scan callable (key prefix -> raw key/value pairs) used by the
+  /// member-roster reads: MembersFor and AdminCount. Empty means
+  /// CoreSession::QueryKeyValues (production); the narrow seam exists so the
+  /// fail-closed scan branches (the CR-01 RoomSession denial gate and the CR-05
+  /// approval gate) are exercisable without a broken store, and must not
+  /// replace any other session call.
   using ScanFn = std::function<outcome::result<
       std::vector<std::pair<std::string, std::string>>>(const std::string &keyPrefix)>;
 

@@ -1055,7 +1055,11 @@ outcome::result<chat::MemberList> Membership::MembersFor(
     const std::string &scopeId ) const
 {
     const std::string prefix = std::string( kMembersKeyPrefix ) + scopeId + "/";
-    auto              scanResult = m_session.QueryKeyValues( prefix );
+    // CR-01 (04.1-05): the member-scan seam covers every roster read, so the
+    // RoomSession denial gate's fail-closed branch is exercisable exactly like
+    // AdminCount's (same prefix, same failure class).
+    auto              scanResult = m_memberScan ? m_memberScan( prefix )
+                                                : m_session.QueryKeyValues( prefix );
     if ( !scanResult.has_value() )
     {
         return scanResult.error();

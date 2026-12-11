@@ -697,4 +697,45 @@ namespace gcs::test
         // Standalone creation (empty parent) is always ungated.
         EXPECT_FALSE( viewer->session->CreateRoomDenial( "" ).has_value() );
     }
+
+    /**
+     * @brief Test 13 (CR-01, 04.1-05): a failed roster scan fails closed —
+     *        send, nested creation, and space update are denied through the
+     *        existing denial response (the effective scope id). The
+     *        successful empty-roster read stays ungated, pinned by Test 10.
+     */
+    TEST_F( GcsRoomSessionTest, RosterScanFailureFailsClosedForAllDenials )
+    {
+        StartRig( kTestCreatorAddress );
+
+        auto space = m_rig.store->CreateSpace( "s", true, true, false );
+        ASSERT_TRUE( space.has_value() );
+        const std::string spaceId = space.value().id();
+        auto              room    = m_rig.store->CreateRoom( "r", spaceId, false );
+        ASSERT_TRUE( room.has_value() );
+        const std::string roomTopic = gcs::RoomSession::TopicForRoomId( room.value().id() );
+
+        gcs::Membership::ScanFn failingScan =
+            []( const std::string & )
+            -> outcome::result<std::vector<std::pair<std::string, std::string>>> {
+            return outcome::failure( sgns::gcs::Error::GcsDbError );
+        };
+        const auto membership = std::make_unique<gcs::Membership>( *m_rig.session,
+                                                                   *m_rig.store,
+                                                                   kTestCreatorAddress,
+                                                                   gcs::Membership::EventSink{},
+                                                                   gcs::test::MakeTestKeyWrapSeam( kTestCreatorAddress ),
+                                                                   failingScan );
+        gcs::RoomSession session( *m_rig.session, *m_rig.store, *membership );
+
+        const std::optional<std::string> sendDenial = session.SendTextDenial( roomTopic );
+        ASSERT_TRUE( sendDenial.has_value() );
+        EXPECT_EQ( sendDenial.value(), spaceId );
+        const std::optional<std::string> createDenial = session.CreateRoomDenial( spaceId );
+        ASSERT_TRUE( createDenial.has_value() );
+        EXPECT_EQ( createDenial.value(), spaceId );
+        const std::optional<std::string> updateDenial = session.UpdateSpaceDenial( spaceId );
+        ASSERT_TRUE( updateDenial.has_value() );
+        EXPECT_EQ( updateDenial.value(), spaceId );
+    }
 } // namespace gcs::test
