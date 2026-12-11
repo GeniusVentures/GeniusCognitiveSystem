@@ -67,6 +67,10 @@ macro(gcs_test name sources libs)
         )
     endif()
     add_test(NAME ${name} COMMAND ${name})
+    # 04.1-05 Task 4 (D-39): lib-only test TUs resolve "lib/..." includes
+    # directly — the src root left gcs_core's interface when the lib-to-FFI
+    # include fence landed (see src/CMakeLists.txt).
+    target_include_directories(${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/..)
     # Windows: two DLLs the test exes import live outside their output dir
     # (gcs_test/Release) and Windows has no build-tree rpath:
     #   - vulkan-1.dll: every test links the SuperGenius static chain, which
@@ -91,6 +95,27 @@ macro(gcs_test name sources libs)
         endif()
     endif()
 endmacro()
+
+# 04.1-05 Task 4 (D-39): the lib-to-FFI include fence, enforced as a ctest row
+# on every lane. gcs_fence_negative_compile.cpp is compiled the way a gcs_core
+# TU is compiled (gcs_core's own include paths only — it links gcs_core
+# PRIVATE, so gcs_ffi's src-root export and the gcs_test macro path above are
+# never applied) and the compile MUST FAIL. The test builds exactly that
+# target and inverts the result: green = the fence holds; red = "ffi/..." is
+# reachable from inside the library again. EXCLUDE_FROM_ALL keeps it out of
+# the normal build; only the ctest row materializes it.
+if(TARGET gcs_core)
+    add_executable(gcs_fence_negative_compile EXCLUDE_FROM_ALL
+        gcs_fence_negative_compile.cpp
+    )
+    target_link_libraries(gcs_fence_negative_compile PRIVATE gcs_core)
+    add_test(NAME gcs_fence_negative_compile
+             COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR}
+                     --target gcs_fence_negative_compile --config $<CONFIG>)
+    set_tests_properties(gcs_fence_negative_compile PROPERTIES WILL_FAIL TRUE)
+else()
+    message(STATUS "gcs_core target absent — skipping the D-39 fence check (standalone configure)")
+endif()
 
 # Moved GlobalDB lifecycle test (01-01) — exercises the GcsGlobalDb component
 # directly; links the root-repo gcs_storage target (D-25 moved the component
@@ -148,6 +173,13 @@ gcs_test(test_gcs_ffi        test_gcs_ffi.cpp        "gcs_ffi;gcs_proto" OWN_MAI
 # would embed a second SuperGenius static chain and trip the MNN duplicate
 # registry on ELF Debug lanes).
 target_include_directories(test_gcs_ffi PRIVATE "${GENIUSSDK_DIR}/src")
+# The CR-02 adapter regressions include lib headers, whose vendored
+# gcs_storage/common/error.hpp pulls libp2p's outcome header. gcs_storage's
+# own PUBLIC export of that include dir is NOT linked here (linking it would
+# embed the SuperGenius static chain and trip the MNN duplicate registry on
+# ELF Debug lanes), so the one header path the test needs is declared
+# directly — mirroring the directory gcs_storage itself exports.
+target_include_directories(test_gcs_ffi PRIVATE "${THIRDPARTY_BUILD_DIR}/libp2p/include")
 # CR-01 regression (01 code review): two init/send/shutdown cycles against the
 # SAME db_path — session A's persisted records must survive session B. Own
 # binary for the same reason as test_gcs_global_db_sdk (GeniusSDKInit toggles

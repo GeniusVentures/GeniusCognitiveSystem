@@ -11,9 +11,14 @@ add_library(gcs_core
         lib/gcs_room_session_codec.cpp
 )
 
-target_include_directories(gcs_core PUBLIC
-    ${CMAKE_CURRENT_SOURCE_DIR}
-)
+# D-39 (04.1-05 Task 4): the lib-to-FFI include fence. gcs_core deliberately
+# exports NO src-root include path: its own TUs compile with same-directory
+# quoted includes plus the interface dirs of its links (gcs_storage exposes
+# src/lib; gcs_proto the generated dir), so "ffi/..." cannot resolve from
+# inside the library. Consumers that legitimately need the src root declare it
+# themselves — gcs_ffi exports src/ PUBLIC for itself and the FFI tests, and
+# the gcs_test macro adds it for lib-only test targets. The
+# gcs_fence_negative_compile ctest row enforces the fence on every ctest lane.
 
 target_link_libraries(gcs_core PUBLIC
     spdlog::spdlog
