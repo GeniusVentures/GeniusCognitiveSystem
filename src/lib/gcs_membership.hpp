@@ -353,6 +353,19 @@ public:
   outcome::result<DeletionEffect> DeleteScope(const std::string &scopeId);
 
   /**
+   * @brief Effect of an applied approval (CR-02, 04.1-05).
+   *
+   * The adapter recomputes derived joins (and appends RoomList as the
+   * recorded D-32 exception) only when a pending scope/room deletion took
+   * effect; a member op leaves the projection untouched.
+   */
+  enum class ApprovalEffect : std::uint8_t
+  {
+    kMemberOpApplied,  ///< A member REMOVE/ROLE_CHANGE was activated
+    kDeletionCompleted ///< A pending scope/room deletion took effect
+  };
+
+  /**
    * @brief Activate a dormant destructive op (D-07, Super Admin only).
    *
    * Reads the target record (member for REMOVE/ROLE_CHANGE, the entity for
