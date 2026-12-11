@@ -379,6 +379,26 @@ namespace
         return static_cast<std::size_t>( std::count( kinds.begin(), kinds.end(), kind ) );
     }
 
+    /**
+     * @brief Find a member record by address in a roster.
+     *
+     * @param[in] list    The roster to scan.
+     * @param[in] address The wallet address to find.
+     * @return The record, or nullptr when absent.
+     */
+    const gcs::chat::MemberRecord *FindMember( const gcs::chat::MemberList &list,
+                                               const std::string &address )
+    {
+        for ( const gcs::chat::MemberRecord &member : list.member() )
+        {
+            if ( member.address() == address )
+            {
+                return &member;
+            }
+        }
+        return nullptr;
+    }
+
     /// Arbitrary persisted timestamp for wire-seeded member records.
     constexpr int64_t kSeedMemberAtMs = 4242;
 
@@ -1216,6 +1236,12 @@ namespace gcs::test
         ASSERT_EQ( gcs_subscribe( m_handle, kEventTopic, kFakeDartPort ), GCS_OK );
         const auto replay = g_pushedEvents.Take();
         ASSERT_TRUE( RoomListCarriesTopic( replay, roomTopic ) ); // derived across cold boot
+        // The local wallet's address (the C-ABI leave acts on it) — from the
+        // replayed roster's self_address stamp.
+        const auto replayRoster = FindLatestMemberList( replay, spaceId );
+        ASSERT_TRUE( replayRoster.has_value() );
+        const std::string leaveSubject = replayRoster->self_address();
+        EXPECT_FALSE( leaveSubject.empty() );
 
         gcs::chat::GcsCommand leave;
         leave.mutable_leave()->set_scope_id( spaceId );
@@ -1225,6 +1251,30 @@ namespace gcs::test
         EXPECT_TRUE( EndsWithKinds( leaveEvents,
                                     std::vector<std::string>{ "member_list", "room_list" } ) );
         EXPECT_EQ( CountKind( leaveEvents, "room_list" ), std::size_t{ 1 } );
+        // 04.1-05 diagnostics (one run): pinpoint why the leave term has not
+        // evicted — (i) did the leave write land with explicit_leave set, and
+        // (ii) does the post-leave record still pass the verified roster read
+        // (a re-subscribe replays the roster through MembersFor)? If (i) is
+        // true and (ii) drops the wallet, the verified read is rejecting the
+        // leave-preserved record; if both hold, the projection filter is at
+        // fault.
+        {
+            auto                     &liveSession = *reinterpret_cast<gcs::CoreSession *>( m_handle );
+            const std::string         memberKey   = std::string( gcs::Membership::kMembersKeyPrefix )
+                                                    + spaceId + "/" + leaveSubject;
+            const auto                stored = liveSession.Get( memberKey );
+            ASSERT_TRUE( stored.has_value() );
+            gcs::chat::MemberRecord storedRecord;
+            ASSERT_TRUE( storedRecord.ParseFromString( stored.value() ) );
+            EXPECT_TRUE( storedRecord.explicit_leave() ); // (i) the write landed
+            ASSERT_EQ( gcs_subscribe( m_handle, kEventTopic, kFakeDartPort ), GCS_OK );
+            const auto postLeaveRoster = FindLatestMemberList( g_pushedEvents.Take(), spaceId );
+            ASSERT_TRUE( postLeaveRoster.has_value() );
+            RecordProperty( "post_leave_roster_size",
+                            std::to_string( postLeaveRoster->member_size() ) );
+            EXPECT_NE( FindMember( postLeaveRoster.value(), leaveSubject ),
+                       nullptr ); // (ii) the record still verifies
+        }
         EXPECT_FALSE( RoomListCarriesTopic( leaveEvents, roomTopic ) ); // projection recomputed
 
         // No restart: the send into the stale-joined room is rejected.
@@ -1277,23 +1327,25 @@ namespace gcs::test
         ASSERT_TRUE( SeedRealSignedMember( session, spaceId, *secondSigner ) );
         (void)g_pushedEvents.Take(); // drain any heal push the seed triggered
 
-        // Promote the second wallet to ADMIN (dormant at 2+ admins), then
-        // approve the promotion — a member op must NOT touch the projection.
+        // Promote the second wallet to ADMIN. With only the creator verified
+        // so far (AdminCount == 1 — a GUEST does not count), the promotion
+        // applies IMMEDIATELY: dormancy at 2+ admins applies to the DELETION
+        // below, not to this grant. Assert the promotion took effect through
+        // the replayed roster before relying on the two-admin count.
         gcs::chat::GcsCommand changeRole;
         changeRole.mutable_change_role()->set_scope_id( spaceId );
         changeRole.mutable_change_role()->set_target( secondAddress );
         changeRole.mutable_change_role()->set_role( gcs::chat::ROLE_ADMIN );
         ASSERT_EQ( PublishCommand( m_handle, changeRole ), GCS_OK );
         (void)g_pushedEvents.Take();
-
-        gcs::chat::GcsCommand approveRole;
-        approveRole.mutable_approve()->set_scope_id( spaceId );
-        approveRole.mutable_approve()->set_target( secondAddress );
-        ASSERT_EQ( PublishCommand( m_handle, approveRole ), GCS_OK );
-        const auto memberOpEvents = g_pushedEvents.Take();
-        EXPECT_TRUE( EndsWithKinds( memberOpEvents, std::vector<std::string>{ "member_list" } ) );
-        EXPECT_EQ( CountKind( memberOpEvents, "room_list" ),
-                   std::size_t{ 0 } ); // a member op never touches the projection
+        ASSERT_EQ( gcs_subscribe( m_handle, kEventTopic, kFakeDartPort ), GCS_OK );
+        const auto promotedRoster
+            = FindLatestMemberList( g_pushedEvents.Take(), spaceId );
+        ASSERT_TRUE( promotedRoster.has_value() );
+        const gcs::chat::MemberRecord *promotedMember
+            = FindMember( promotedRoster.value(), secondAddress );
+        ASSERT_NE( promotedMember, nullptr ); // the seeded wallet verified into the roster
+        EXPECT_EQ( promotedMember->role(), gcs::chat::ROLE_ADMIN );
 
         // Dormant deletion (2 admins): takes no effect yet.
         gcs::chat::GcsCommand deleteScope;

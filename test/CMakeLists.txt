@@ -108,6 +108,13 @@ if(TARGET gcs_core)
     add_executable(gcs_fence_negative_compile EXCLUDE_FROM_ALL
         gcs_fence_negative_compile.cpp
     )
+    # The project's legacy directory-level include of the src root
+    # (cmake/CommonBuildParameters.cmake "Project include root") is baked into
+    # every target's INCLUDE_DIRECTORIES at creation and would defeat the
+    # fence — clear it so this TU sees ONLY gcs_core's own interface paths
+    # (from the PRIVATE link below: src/lib via gcs_storage, the generated
+    # proto dir, the third-party dirs) and never the src root.
+    set_target_properties(gcs_fence_negative_compile PROPERTIES INCLUDE_DIRECTORIES "")
     target_link_libraries(gcs_fence_negative_compile PRIVATE gcs_core)
     add_test(NAME gcs_fence_negative_compile
              COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR}
