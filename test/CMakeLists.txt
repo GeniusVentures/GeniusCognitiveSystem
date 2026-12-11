@@ -140,6 +140,14 @@ gcs_test(test_gcs_membership_multinode test_gcs_membership_multinode.cpp "gcs_co
 # validation, shutdown-null. Also links gcs_proto so the test can serialize a
 # gcs::chat::GcsConfig via gcs_chat.pb.h (D-29 codec-tagged init bytes).
 gcs_test(test_gcs_ffi        test_gcs_ffi.cpp        "gcs_ffi;gcs_proto" OWN_MAIN)
+# 04.1-05 Task 2 (CR-02): the adapter regressions wire-seed real-signed member
+# records through the adapter session, so the test TU includes
+# account/GeniusSigner.hpp from the GeniusSDK source tree (the same path
+# gcs_storage consumes). The C++ symbols themselves come from the gcs_ffi
+# dylib's exports — no additional libraries are linked (linking gcs_core here
+# would embed a second SuperGenius static chain and trip the MNN duplicate
+# registry on ELF Debug lanes).
+target_include_directories(test_gcs_ffi PRIVATE "${GENIUSSDK_DIR}/src")
 # CR-01 regression (01 code review): two init/send/shutdown cycles against the
 # SAME db_path — session A's persisted records must survive session B. Own
 # binary for the same reason as test_gcs_global_db_sdk (GeniusSDKInit toggles

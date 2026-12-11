@@ -32,6 +32,7 @@
 #define GCS_MEMBERSHIP_HPP
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <mutex>
@@ -325,6 +326,20 @@ public:
   outcome::result<void> Leave(const std::string &scopeId);
 
   /**
+   * @brief Effect of a successful DeleteScope (CR-02, 04.1-05).
+   *
+   * A deletion "takes effect" only on the immediate branch; the dormant
+   * branch stays pending until Approve activates it. The adapter recomputes
+   * derived joins (and appends RoomList as the recorded D-32 exception) only
+   * when the deletion takes effect.
+   */
+  enum class DeletionEffect : std::uint8_t
+  {
+    kDormantPendingApproval, ///< Entity record rewritten pending; nothing deleted yet
+    kDeletedImmediately     ///< The deletion took effect now
+  };
+
+  /**
    * @brief Delete a scope (D-07): dormant when 2+ admins, else tombstone.
    *
    * Rewrites the ENTITY record — dormant (empty approved_by +
@@ -332,10 +347,10 @@ public:
    * tombstoned. Pushes the SpaceTree.
    *
    * @param[in] scopeId Space id or standalone room id.
-   * @return outcome::success on a written deletion; Error when the guard
+   * @return outcome::success carrying the DeletionEffect; Error when the guard
    *         rejects, the scope is unknown, or the entity write fails.
    */
-  outcome::result<void> DeleteScope(const std::string &scopeId);
+  outcome::result<DeletionEffect> DeleteScope(const std::string &scopeId);
 
   /**
    * @brief Activate a dormant destructive op (D-07, Super Admin only).
@@ -353,14 +368,19 @@ public:
    * Member, or Guest (never Super Admin or Unspecified) and its target may
    * never be the creator — the approval is irreversible (WR-03).
    *
+   * Effect (CR-02, 04.1-05): a member op leaves the derived-join projection
+   * untouched (kMemberOpApplied); an activated scope/room deletion takes
+   * effect (kDeletionCompleted), which is the adapter's signal to recompute
+   * derived joins before its follow-up publishes.
+   *
    * @param[in] scopeId Space id or standalone room id.
    * @param[in] target  Member address (remove/role change) or the scope id
    *                    itself (scope deletion).
-   * @return outcome::success on an applied approval; Error when the guard
-   *         rejects or no matching dormant op exists.
+   * @return outcome::success carrying the ApprovalEffect; Error when the
+   *         guard rejects or no matching dormant op exists.
    */
-  outcome::result<void> Approve(const std::string &scopeId,
-                                const std::string &target);
+  outcome::result<ApprovalEffect> Approve(const std::string &scopeId,
+                                          const std::string &target);
 
   /**
    * @brief Handle a CRDT heal delivery of a member record (D-01/D-04).

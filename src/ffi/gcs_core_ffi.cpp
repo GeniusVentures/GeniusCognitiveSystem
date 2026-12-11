@@ -1660,7 +1660,13 @@ extern "C"
                                  + "'" ); // D-29: raw error string on the push port
                 return GCS_ERROR_INVALID_ARGUMENT;
             }
+            // CR-02 (04.1-05): a successful leave changes the derived-join
+            // projection — recompute BEFORE the arm's follow-up publishes, and
+            // append RoomList after the existing events as the one recorded
+            // D-32 exception (owner ruling 2026-12-08).
+            ApplyDerivedJoins( lock );
             PostToDart( BuildMemberListEvent( scopeId ) );
+            PostToDart( BuildRoomListEvent() ); // D-32 exception (recorded)
             return GCS_OK;
         }
         case gcs::chat::GcsCommand::kDeleteScope:
@@ -1685,8 +1691,23 @@ extern "C"
                 PostErrorNotice( "delete_scope rejected: permission denied" ); // D-29: raw error string on the push port
                 return GCS_ERROR_INVALID_ARGUMENT;
             }
+            // CR-02 (04.1-05): recompute only when the deletion TOOK EFFECT —
+            // the dormant branch stays pending until approved. On the
+            // immediate branch the recompute runs before the follow-up
+            // publishes and RoomList is appended after them as the one
+            // recorded D-32 exception (owner ruling 2026-12-08).
+            const bool deletedNow = deleteResult.value()
+                                    == gcs::Membership::DeletionEffect::kDeletedImmediately;
+            if ( deletedNow )
+            {
+                ApplyDerivedJoins( lock );
+            }
             PostToDart( BuildSpaceTreeEvent() );
             PostToDart( BuildMemberListEvent( scopeId ) );
+            if ( deletedNow )
+            {
+                PostToDart( BuildRoomListEvent() ); // D-32 exception (recorded)
+            }
             return GCS_OK;
         }
         case gcs::chat::GcsCommand::kApprove:
@@ -1712,8 +1733,23 @@ extern "C"
                 PostErrorNotice( "approve rejected: permission denied" ); // D-29: raw error string on the push port
                 return GCS_ERROR_INVALID_ARGUMENT;
             }
+            // CR-02 (04.1-05): an approval can COMPLETE a deletion — that is
+            // the third path where the deletion takes effect. Recompute before
+            // the follow-up publishes and append RoomList after them as the
+            // one recorded D-32 exception (owner ruling 2026-12-08); a member
+            // op leaves the projection untouched.
+            const bool deletionCompleted
+                = approveResult.value() == gcs::Membership::ApprovalEffect::kDeletionCompleted;
+            if ( deletionCompleted )
+            {
+                ApplyDerivedJoins( lock );
+            }
             PostToDart( BuildMemberListEvent( approve.scope_id() ) );
             PostToDart( BuildSpaceTreeEvent() );
+            if ( deletionCompleted )
+            {
+                PostToDart( BuildRoomListEvent() ); // D-32 exception (recorded)
+            }
             return GCS_OK;
         }
         case gcs::chat::GcsCommand::PAYLOAD_NOT_SET:

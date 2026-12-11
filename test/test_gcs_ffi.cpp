@@ -25,6 +25,11 @@
 
 #include "ffi/gcs_core.h"
 #include "proto/gcs_chat.pb.h"
+#include "lib/gcs_core.hpp"
+#include "lib/gcs_crypto.hpp"
+#include "lib/gcs_entity_store.hpp"
+#include "lib/gcs_membership.hpp"
+#include "lib/gcs_room_session.hpp"
 
 // Vendored Dart API_DL headers (reached through gcs_ffi's PUBLIC src/ include
 // dir): the fake-table seam lets the pushed GcsEvent bytes land in a process
@@ -42,14 +47,22 @@
 // gcs_exit_main.hpp).
 #include "gcs_exit_main.hpp"
 
+#include "account/GeniusSigner.hpp"
+#include "test_gcs_member_helpers.hpp"
+
+#include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <unordered_set>
 #include <utility>
+#include <vector>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -267,6 +280,197 @@ namespace
             }
         }
         return false;
+    }
+
+    /**
+     * @brief Extracts the newest RoomList payload among captured events.
+     *
+     * @param[in] events Pushed payload bytes (one serialized GcsEvent each).
+     * @return The last RoomList payload found, or nullopt when none pushed.
+     */
+    std::optional<gcs::chat::RoomList> FindLatestRoomList( const std::vector<std::string> &events )
+    {
+        std::optional<gcs::chat::RoomList> latest;
+        for ( const std::string &eventBytes : events )
+        {
+            gcs::chat::GcsEvent event;
+            if ( event.ParseFromString( eventBytes ) && event.has_room_list() )
+            {
+                latest = event.room_list();
+            }
+        }
+        return latest;
+    }
+
+    /**
+     * @brief The pushed-event kind sequence ("space_tree" / "member_list" /
+     *        "room_list" / "error" / "other") — the CR-02 order assertions
+     *        read the arm's publish order by kind.
+     *
+     * @param[in] events Pushed payload bytes (one serialized GcsEvent each).
+     * @return The kind names in push order.
+     */
+    std::vector<std::string> EventKinds( const std::vector<std::string> &events )
+    {
+        std::vector<std::string> kinds;
+        for ( const std::string &eventBytes : events )
+        {
+            gcs::chat::GcsEvent event;
+            if ( !event.ParseFromString( eventBytes ) )
+            {
+                kinds.push_back( "other" );
+            }
+            else if ( event.has_space_tree() )
+            {
+                kinds.push_back( "space_tree" );
+            }
+            else if ( event.has_member_list() )
+            {
+                kinds.push_back( "member_list" );
+            }
+            else if ( event.has_room_list() )
+            {
+                kinds.push_back( "room_list" );
+            }
+            else if ( event.has_error() )
+            {
+                kinds.push_back( "error" );
+            }
+            else
+            {
+                kinds.push_back( "other" );
+            }
+        }
+        return kinds;
+    }
+
+    /**
+     * @brief Whether the pushed-event kind sequence ends with the given arm
+     *        tail. Membership's own sink also posts events DURING a mutator
+     *        call (before the arm's pushes), so the CR-02 order assertions
+     *        pin the adapter arm's publish order as the trailing kinds.
+     *
+     * @param[in] events Pushed payload bytes (one serialized GcsEvent each).
+     * @param[in] tail   The expected trailing kind names.
+     * @return true when the kind sequence ends with tail.
+     */
+    bool EndsWithKinds( const std::vector<std::string> &events,
+                        const std::vector<std::string> &tail )
+    {
+        const std::vector<std::string> kinds = EventKinds( events );
+        if ( kinds.size() < tail.size() )
+        {
+            return false;
+        }
+        return std::equal( tail.begin(), tail.end(), kinds.end() - tail.size() );
+    }
+
+    /**
+     * @brief Count of a given kind among the pushed events.
+     *
+     * @param[in] events Pushed payload bytes (one serialized GcsEvent each).
+     * @param[in] kind   The kind name to count.
+     * @return The number of matching events.
+     */
+    std::size_t CountKind( const std::vector<std::string> &events, const std::string &kind )
+    {
+        const std::vector<std::string> kinds = EventKinds( events );
+        return static_cast<std::size_t>( std::count( kinds.begin(), kinds.end(), kind ) );
+    }
+
+    /// Arbitrary persisted timestamp for wire-seeded member records.
+    constexpr int64_t kSeedMemberAtMs = 4242;
+
+    /**
+     * @brief Real-signer D-06 seam (the multinode MakeSeam shape): the
+     *        wrap/unwrap/authenticator quartet comes from the crypto owner;
+     *        sign/verifyIssuer come from the injected GeniusSigner.
+     *
+     * @param[in] signer The fixture-owned signer (must outlive the seam).
+     * @return The wired seam.
+     */
+    gcs::Membership::KeyWrapSeam MakeRealSignerSeam( sgns::GeniusSigner &signer )
+    {
+        gcs::Membership::KeyWrapSeam seam;
+        seam.wrap       = &gcs::crypto::WrapRoomKey;
+        seam.unwrap     = &gcs::crypto::UnwrapRoomKey;
+        seam.mintAuth   = &gcs::crypto::MintInviteAuthenticator;
+        seam.verifyAuth = &gcs::crypto::VerifyInviteAuthenticator;
+        seam.enabled    = true;
+        seam.sign       = [ &signer ]( const std::string &payload,
+                                       const std::string &issuer ) -> outcome::result<std::string>
+        {
+            if ( issuer != signer.GetAddress() )
+            {
+                return outcome::failure( sgns::gcs::Error::GcsDbError );
+            }
+            const std::vector<uint8_t> data( payload.begin(), payload.end() );
+            const std::vector<uint8_t> raw = signer.Sign( data );
+            if ( raw.empty() )
+            {
+                return outcome::failure( sgns::gcs::Error::GcsDbError );
+            }
+            return outcome::success( std::string( raw.begin(), raw.end() ) );
+        };
+        seam.verifyIssuer = []( const std::string &issuer,
+                                const std::string &payload,
+                                const std::string &signature ) -> outcome::result<bool>
+        {
+            std::string bareAddress = issuer;
+            if ( bareAddress.rfind( "0x", 0 ) == 0 )
+            {
+                bareAddress.erase( 0, 2 );
+            }
+            if ( signature.size() != gcs::Membership::kSignatureBytes )
+            {
+                return outcome::success( false );
+            }
+            const std::vector<uint8_t> signatureBytes( signature.begin(), signature.end() );
+            const std::vector<uint8_t> payloadBytes( payload.begin(), payload.end() );
+            return outcome::success( sgns::GeniusSigner::VerifySignature(
+                bareAddress, signatureBytes, payloadBytes ) );
+        };
+        return seam;
+    }
+
+    /**
+     * @brief Wire-seed a real-signed self-GUEST member record (the SeedMember
+     *        field shape with production crypto): signed by its own subject
+     *        wallet, so it verifies through the real trust chain and the
+     *        adapter's OnMemberArrived heal admits it to the roster.
+     *
+     * @param[in] session The adapter's live session.
+     * @param[in] scopeId The scope to join.
+     * @param[in] signer  The subject wallet's signer (must outlive the call).
+     * @return true when the record was Put on the membership topic.
+     */
+    bool SeedRealSignedMember( gcs::CoreSession &session, const std::string &scopeId,
+                               sgns::GeniusSigner &signer )
+    {
+        const std::string address = signer.GetAddress();
+        gcs::chat::MemberRecord record;
+        record.set_scope_id( scopeId );
+        record.set_address( address );
+        record.set_role( gcs::chat::ROLE_GUEST );
+        record.set_deleted( false );
+        record.set_prior_role( gcs::chat::ROLE_UNSPECIFIED );
+        record.set_created_at_ms( kSeedMemberAtMs );
+        record.set_updated_at_ms( kSeedMemberAtMs );
+        record.set_created_by( address );
+        const std::string             payload = gcs::test::BuildMemberIssuerPayload( scopeId, address, record );
+        const std::vector<uint8_t>    data( payload.begin(), payload.end() );
+        const std::vector<uint8_t>    raw = signer.Sign( data );
+        if ( raw.empty() )
+        {
+            return false;
+        }
+        record.set_record_signature(
+            gcs::crypto::HexEncode( std::string( raw.begin(), raw.end() ) ) );
+        const std::unordered_set<std::string> topics{ gcs::Membership::kMembershipTopic };
+        return session
+            .Put( std::string( gcs::Membership::kMembersKeyPrefix ) + scopeId + "/" + address,
+                  record.SerializeAsString(), topics )
+            .has_value();
     }
 } // namespace
 
@@ -900,6 +1104,225 @@ namespace gcs::test
 
         const std::string roomTopic = std::string( "gcs/chat/" ) + roomId;
         EXPECT_TRUE( RoomListCarriesTopic( events, roomTopic ) );
+    }
+
+    // === 04.1-05 Task 2: CR-02 real-adapter regressions (owner ruling
+    // 2026-12-08) — recompute on leave and on deletion-taking-effect, existing
+    // event order preserved, RoomList appended after as the recorded D-32
+    // exception, no restart anywhere. ===
+
+    /**
+     * @brief CR-02 (immediate deletion): deleting a single-admin scope
+     *        recomputes the derived-join projection BEFORE the follow-up
+     *        publishes, keeps [SpaceTree, MemberList] order, appends RoomList
+     *        after them, and the auto-joined room disappears — a subsequent
+     *        send fails without a restart.
+     */
+    TEST_F( GcsFFI, ImmediateDeletionRecomputesAndAppendsRoomList )
+    {
+        m_handle = InitSubscribedSession();
+        ASSERT_NE( m_handle, nullptr );
+
+        gcs::chat::GcsCommand createSpace;
+        createSpace.mutable_create_space()->set_name( "ops" );
+        createSpace.mutable_create_space()->set_is_public( true );
+        ASSERT_EQ( PublishCommand( m_handle, createSpace ), GCS_OK );
+        const auto spaceTree = FindLatestSpaceTree( g_pushedEvents.Take() );
+        ASSERT_TRUE( spaceTree.has_value() );
+        const std::string spaceId = spaceTree->space( 0 ).id();
+
+        gcs::chat::GcsCommand createRoom;
+        createRoom.mutable_create_room()->set_name( "warroom" );
+        createRoom.mutable_create_room()->set_parent_space_id( spaceId );
+        ASSERT_EQ( PublishCommand( m_handle, createRoom ), GCS_OK );
+        const auto creationEvents = g_pushedEvents.Take();
+        const auto roomTree        = FindLatestSpaceTree( creationEvents );
+        ASSERT_TRUE( roomTree.has_value() );
+        ASSERT_EQ( roomTree->room_size(), 1 );
+        const std::string roomTopic = gcs::RoomSession::TopicForRoomId( roomTree->room( 0 ).id() );
+        ASSERT_TRUE( RoomListCarriesTopic( creationEvents, roomTopic ) ); // derived join happened
+
+        gcs::chat::GcsCommand sendText;
+        sendText.mutable_send_text()->set_room_topic( roomTopic );
+        sendText.mutable_send_text()->set_text( "before" );
+        ASSERT_EQ( PublishCommand( m_handle, sendText ), GCS_OK ); // joined + Super Admin
+        (void)g_pushedEvents.Take();
+
+        gcs::chat::GcsCommand deleteScope;
+        deleteScope.mutable_delete_scope()->set_scope_id( spaceId );
+        ASSERT_EQ( PublishCommand( m_handle, deleteScope ), GCS_OK );
+
+        const auto deletionEvents = g_pushedEvents.Take();
+        // Existing arm order preserved; RoomList appended after them as the
+        // recorded D-32 exception.
+        EXPECT_TRUE( EndsWithKinds( deletionEvents,
+                                    std::vector<std::string>{ "space_tree", "member_list", "room_list" } ) );
+        EXPECT_EQ( CountKind( deletionEvents, "room_list" ), std::size_t{ 1 } );
+        EXPECT_FALSE( RoomListCarriesTopic( deletionEvents, roomTopic ) ); // projection recomputed
+
+        // No restart: the stale join is gone, so the send is rejected.
+        EXPECT_EQ( PublishCommand( m_handle, sendText ), GCS_ERROR_INVALID_ARGUMENT );
+    }
+
+    /**
+     * @brief CR-02 (leave): a non-creator member's successful leave recomputes
+     *        the projection before the follow-up MemberList and appends
+     *        RoomList; the auto-joined foreign room disappears without a
+     *        restart. The foreign-owned scope is seeded in a first session
+     *        (cold-boot pattern) because the local wallet is the Super Admin
+     *        of everything it creates and can never leave its own scopes.
+     */
+    TEST_F( GcsFFI, LeaveRecomputesDerivedJoinsAndAppendsRoomList )
+    {
+        auto                        otherSigner = std::make_unique<sgns::GeniusSigner>(
+            sgns::GeniusSigner::Generate() );
+        const std::string           otherAddress = otherSigner->GetAddress();
+        const auto                  realSeam     = MakeRealSignerSeam( *otherSigner );
+
+        // Session 1: seed a foreign auto-join space + room and mint an invite
+        // the local wallet redeems through the real adapter.
+        GcsSession *first = InitSession();
+        ASSERT_NE( first, nullptr );
+        auto &session1 = *reinterpret_cast<gcs::CoreSession *>( first );
+
+        gcs::EntityStore otherStore( session1, otherAddress );
+        ASSERT_TRUE( otherStore.LoadFromStore().has_value() );
+        const auto space = otherStore.CreateSpace( "foreign", true, true, false );
+        ASSERT_TRUE( space.has_value() );
+        const std::string spaceId = space.value().id();
+        const auto        room    = otherStore.CreateRoom( "lounge", spaceId, false );
+        ASSERT_TRUE( room.has_value() );
+        const std::string roomTopic = gcs::RoomSession::TopicForRoomId( room.value().id() );
+
+        gcs::Membership otherMembership( session1, otherStore, otherAddress,
+                                         gcs::Membership::EventSink{}, realSeam );
+        ASSERT_TRUE( otherMembership.OnScopeCreated( spaceId, "", true ).has_value() );
+        const auto minted = otherMembership.MintInvite( spaceId );
+        ASSERT_TRUE( minted.has_value() );
+
+        gcs::chat::GcsCommand redeem;
+        redeem.mutable_redeem()->set_invite_url( minted.value() );
+        ASSERT_EQ( PublishCommand( first, redeem ), GCS_OK ); // local GUEST record
+
+        gcs_shutdown( first );
+        m_handle = nullptr;
+
+        // Session 2 (same db): the foreign space/room load from the store and
+        // the local wallet derives the room (autoJoin, not the creator).
+        EXPECT_TRUE( InstallFakeApiDlTable() );
+        m_handle = InitSession();
+        ASSERT_NE( m_handle, nullptr );
+        ASSERT_EQ( gcs_subscribe( m_handle, kEventTopic, kFakeDartPort ), GCS_OK );
+        const auto replay = g_pushedEvents.Take();
+        ASSERT_TRUE( RoomListCarriesTopic( replay, roomTopic ) ); // derived across cold boot
+
+        gcs::chat::GcsCommand leave;
+        leave.mutable_leave()->set_scope_id( spaceId );
+        ASSERT_EQ( PublishCommand( m_handle, leave ), GCS_OK );
+
+        const auto leaveEvents = g_pushedEvents.Take();
+        EXPECT_TRUE( EndsWithKinds( leaveEvents,
+                                    std::vector<std::string>{ "member_list", "room_list" } ) );
+        EXPECT_EQ( CountKind( leaveEvents, "room_list" ), std::size_t{ 1 } );
+        EXPECT_FALSE( RoomListCarriesTopic( leaveEvents, roomTopic ) ); // projection recomputed
+
+        // No restart: the send into the stale-joined room is rejected.
+        gcs::chat::GcsCommand sendText;
+        sendText.mutable_send_text()->set_room_topic( roomTopic );
+        sendText.mutable_send_text()->set_text( "after" );
+        EXPECT_EQ( PublishCommand( m_handle, sendText ), GCS_ERROR_INVALID_ARGUMENT );
+    }
+
+    /**
+     * @brief CR-02 (approval-completed deletion): with a second admin the
+     *        deletion goes dormant (no recompute, no RoomList yet); the
+     *        member-op approval applies without touching the projection; the
+     *        approving deletion completion recomputes before its follow-up
+     *        publishes and appends RoomList — and the room is gone without a
+     *        restart.
+     */
+    TEST_F( GcsFFI, ApprovalCompletedDeletionRecomputesAndAppendsRoomList )
+    {
+        m_handle = InitSubscribedSession();
+        ASSERT_NE( m_handle, nullptr );
+
+        gcs::chat::GcsCommand createSpace;
+        createSpace.mutable_create_space()->set_name( "ops" );
+        createSpace.mutable_create_space()->set_is_public( true );
+        ASSERT_EQ( PublishCommand( m_handle, createSpace ), GCS_OK );
+        const auto spaceTree = FindLatestSpaceTree( g_pushedEvents.Take() );
+        ASSERT_TRUE( spaceTree.has_value() );
+        const std::string spaceId = spaceTree->space( 0 ).id();
+
+        gcs::chat::GcsCommand createRoom;
+        createRoom.mutable_create_room()->set_name( "warroom" );
+        createRoom.mutable_create_room()->set_parent_space_id( spaceId );
+        ASSERT_EQ( PublishCommand( m_handle, createRoom ), GCS_OK );
+        const auto creationEvents = g_pushedEvents.Take();
+        const auto roomTree        = FindLatestSpaceTree( creationEvents );
+        ASSERT_TRUE( roomTree.has_value() );
+        const std::string roomTopic = gcs::RoomSession::TopicForRoomId( roomTree->room( 0 ).id() );
+        ASSERT_TRUE( RoomListCarriesTopic( creationEvents, roomTopic ) );
+
+        // Wire-seed a second wallet's self-signed GUEST record. Every roster
+        // read (MembersFor, AdminCount, TryReadMember) scans the CRDT store
+        // synchronously, and the seed Put returns only after the store write —
+        // so the record is verifiable immediately; the heal callback is only a
+        // push notification and is not awaited.
+        auto                      secondSigner = std::make_unique<sgns::GeniusSigner>(
+            sgns::GeniusSigner::Generate() );
+        const std::string         secondAddress = secondSigner->GetAddress();
+        auto                     &session       = *reinterpret_cast<gcs::CoreSession *>( m_handle );
+        ASSERT_TRUE( SeedRealSignedMember( session, spaceId, *secondSigner ) );
+        (void)g_pushedEvents.Take(); // drain any heal push the seed triggered
+
+        // Promote the second wallet to ADMIN (dormant at 2+ admins), then
+        // approve the promotion — a member op must NOT touch the projection.
+        gcs::chat::GcsCommand changeRole;
+        changeRole.mutable_change_role()->set_scope_id( spaceId );
+        changeRole.mutable_change_role()->set_target( secondAddress );
+        changeRole.mutable_change_role()->set_role( gcs::chat::ROLE_ADMIN );
+        ASSERT_EQ( PublishCommand( m_handle, changeRole ), GCS_OK );
+        (void)g_pushedEvents.Take();
+
+        gcs::chat::GcsCommand approveRole;
+        approveRole.mutable_approve()->set_scope_id( spaceId );
+        approveRole.mutable_approve()->set_target( secondAddress );
+        ASSERT_EQ( PublishCommand( m_handle, approveRole ), GCS_OK );
+        const auto memberOpEvents = g_pushedEvents.Take();
+        EXPECT_TRUE( EndsWithKinds( memberOpEvents, std::vector<std::string>{ "member_list" } ) );
+        EXPECT_EQ( CountKind( memberOpEvents, "room_list" ),
+                   std::size_t{ 0 } ); // a member op never touches the projection
+
+        // Dormant deletion (2 admins): takes no effect yet.
+        gcs::chat::GcsCommand deleteScope;
+        deleteScope.mutable_delete_scope()->set_scope_id( spaceId );
+        ASSERT_EQ( PublishCommand( m_handle, deleteScope ), GCS_OK );
+        const auto dormantEvents = g_pushedEvents.Take();
+        EXPECT_TRUE( EndsWithKinds( dormantEvents,
+                                    std::vector<std::string>{ "space_tree", "member_list" } ) );
+        EXPECT_EQ( CountKind( dormantEvents, "room_list" ),
+                   std::size_t{ 0 } ); // no RoomList while the deletion is pending
+
+        // The approval completes the deletion — the third path where it takes
+        // effect: recompute, existing order, RoomList appended after.
+        gcs::chat::GcsCommand approveDeletion;
+        approveDeletion.mutable_approve()->set_scope_id( spaceId );
+        approveDeletion.mutable_approve()->set_target( spaceId );
+        ASSERT_EQ( PublishCommand( m_handle, approveDeletion ), GCS_OK );
+        const auto completionEvents = g_pushedEvents.Take();
+        EXPECT_TRUE( EndsWithKinds(
+            completionEvents,
+            std::vector<std::string>{ "member_list", "space_tree", "room_list" } ) );
+        EXPECT_EQ( CountKind( completionEvents, "room_list" ), std::size_t{ 1 } );
+        EXPECT_FALSE(
+            RoomListCarriesTopic( completionEvents, roomTopic ) ); // projection recomputed
+
+        // No restart: the send into the deleted room's stale join is rejected.
+        gcs::chat::GcsCommand sendText;
+        sendText.mutable_send_text()->set_room_topic( roomTopic );
+        sendText.mutable_send_text()->set_text( "after" );
+        EXPECT_EQ( PublishCommand( m_handle, sendText ), GCS_ERROR_INVALID_ARGUMENT );
     }
 
 } // namespace gcs::test

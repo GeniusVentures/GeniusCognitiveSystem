@@ -1993,7 +1993,7 @@ outcome::result<void> Membership::Leave( const std::string &scopeId )
     return PushMemberList( scopeId );
 }
 
-outcome::result<void> Membership::DeleteScope( const std::string &scopeId )
+outcome::result<Membership::DeletionEffect> Membership::DeleteScope( const std::string &scopeId )
 {
     if ( !CanDelete( scopeId ) )
     {
@@ -2035,9 +2035,17 @@ outcome::result<void> Membership::DeleteScope( const std::string &scopeId )
         auto applyResult = m_entities.ApplySpaceState( desired );
         if ( !applyResult.has_value() )
         {
-            return applyResult;
+            return applyResult.error();
         }
-        return PushSpaceTree();
+        auto pushResult = PushSpaceTree();
+        if ( !pushResult.has_value() )
+        {
+            return pushResult.error();
+        }
+        // CR-02 (04.1-05): the deletion takes effect only on the immediate
+        // branch; the dormant branch stays pending until Approve.
+        return outcome::success( needsApproval ? DeletionEffect::kDormantPendingApproval
+                                               : DeletionEffect::kDeletedImmediately );
     }
     for ( const chat::RoomRecord &room : m_entities.Rooms() )
     {
@@ -2060,17 +2068,25 @@ outcome::result<void> Membership::DeleteScope( const std::string &scopeId )
         auto applyResult = m_entities.ApplyRoomState( desired );
         if ( !applyResult.has_value() )
         {
-            return applyResult;
+            return applyResult.error();
         }
-        return PushSpaceTree();
+        auto pushResult = PushSpaceTree();
+        if ( !pushResult.has_value() )
+        {
+            return pushResult.error();
+        }
+        // CR-02 (04.1-05): the deletion takes effect only on the immediate
+        // branch; the dormant branch stays pending until Approve.
+        return outcome::success( needsApproval ? DeletionEffect::kDormantPendingApproval
+                                               : DeletionEffect::kDeletedImmediately );
     }
     spdlog::warn( "gcs_membership: delete_scope rejected — scope '{}' not found",
                   scopeId );
     return outcome::failure( sgns::gcs::Error::GcsDbError );
 }
 
-outcome::result<void> Membership::Approve( const std::string &scopeId,
-                                           const std::string &target )
+outcome::result<Membership::ApprovalEffect> Membership::Approve( const std::string &scopeId,
+                                                                 const std::string &target )
 {
     if ( !CanApprove( scopeId ) )
     {
@@ -2103,9 +2119,16 @@ outcome::result<void> Membership::Approve( const std::string &scopeId,
                 auto writeResult = WriteMemberAsAuthor( record );
                 if ( !writeResult.has_value() )
                 {
-                    return writeResult;
+                    return writeResult.error();
                 }
-                return PushMemberList( scopeId );
+                auto pushResult = PushMemberList( scopeId );
+                if ( !pushResult.has_value() )
+                {
+                    return pushResult.error();
+                }
+                // CR-02 (04.1-05): a member op leaves the derived-join
+                // projection untouched.
+                return outcome::success( ApprovalEffect::kMemberOpApplied );
             }
             if ( record.pending_action() == chat::PENDING_ACTION_ROLE_CHANGE )
             {
@@ -2142,9 +2165,16 @@ outcome::result<void> Membership::Approve( const std::string &scopeId,
                 auto writeResult = WriteMemberAsAuthor( record );
                 if ( !writeResult.has_value() )
                 {
-                    return writeResult;
+                    return writeResult.error();
                 }
-                return PushMemberList( scopeId );
+                auto pushResult = PushMemberList( scopeId );
+                if ( !pushResult.has_value() )
+                {
+                    return pushResult.error();
+                }
+                // CR-02 (04.1-05): a member op leaves the derived-join
+                // projection untouched.
+                return outcome::success( ApprovalEffect::kMemberOpApplied );
             }
         }
     }
@@ -2208,9 +2238,16 @@ outcome::result<void> Membership::Approve( const std::string &scopeId,
                     auto applyResult = m_entities.ApplySpaceState( approved );
                     if ( !applyResult.has_value() )
                     {
-                        return applyResult;
+                        return applyResult.error();
                     }
-                    return PushSpaceTree();
+                    auto pushResult = PushSpaceTree();
+                    if ( !pushResult.has_value() )
+                    {
+                        return pushResult.error();
+                    }
+                    // CR-02 (04.1-05): the deletion took effect through
+                    // approval — the adapter's recompute signal.
+                    return outcome::success( ApprovalEffect::kDeletionCompleted );
                 }
             }
             else
@@ -2228,9 +2265,16 @@ outcome::result<void> Membership::Approve( const std::string &scopeId,
                     auto applyResult = m_entities.ApplyRoomState( approved );
                     if ( !applyResult.has_value() )
                     {
-                        return applyResult;
+                        return applyResult.error();
                     }
-                    return PushSpaceTree();
+                    auto pushResult = PushSpaceTree();
+                    if ( !pushResult.has_value() )
+                    {
+                        return pushResult.error();
+                    }
+                    // CR-02 (04.1-05): the deletion took effect through
+                    // approval — the adapter's recompute signal.
+                    return outcome::success( ApprovalEffect::kDeletionCompleted );
                 }
             }
         }
