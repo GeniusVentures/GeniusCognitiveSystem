@@ -399,23 +399,23 @@ namespace
         seam.verifyAuth = &gcs::crypto::VerifyInviteAuthenticator;
         seam.enabled    = true;
         seam.sign       = [ &signer ]( const std::string &payload,
-                                       const std::string &issuer ) -> outcome::result<std::string>
+                                       const std::string &issuer ) -> gcs::outcome::result<std::string>
         {
             if ( issuer != signer.GetAddress() )
             {
-                return outcome::failure( sgns::gcs::Error::GcsDbError );
+                return gcs::outcome::failure( sgns::gcs::Error::GcsDbError );
             }
             const std::vector<uint8_t> data( payload.begin(), payload.end() );
             const std::vector<uint8_t> raw = signer.Sign( data );
             if ( raw.empty() )
             {
-                return outcome::failure( sgns::gcs::Error::GcsDbError );
+                return gcs::outcome::failure( sgns::gcs::Error::GcsDbError );
             }
-            return outcome::success( std::string( raw.begin(), raw.end() ) );
+            return gcs::outcome::success( std::string( raw.begin(), raw.end() ) );
         };
         seam.verifyIssuer = []( const std::string &issuer,
                                 const std::string &payload,
-                                const std::string &signature ) -> outcome::result<bool>
+                                const std::string &signature ) -> gcs::outcome::result<bool>
         {
             std::string bareAddress = issuer;
             if ( bareAddress.rfind( "0x", 0 ) == 0 )
@@ -424,11 +424,11 @@ namespace
             }
             if ( signature.size() != gcs::Membership::kSignatureBytes )
             {
-                return outcome::success( false );
+                return gcs::outcome::success( false );
             }
             const std::vector<uint8_t> signatureBytes( signature.begin(), signature.end() );
             const std::vector<uint8_t> payloadBytes( payload.begin(), payload.end() );
-            return outcome::success( sgns::GeniusSigner::VerifySignature(
+            return gcs::outcome::success( sgns::GeniusSigner::VerifySignature(
                 bareAddress, signatureBytes, payloadBytes ) );
         };
         return seam;
