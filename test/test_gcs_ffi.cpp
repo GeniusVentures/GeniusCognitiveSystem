@@ -1260,11 +1260,11 @@ namespace gcs::test
             auto                     &liveSession = *reinterpret_cast<gcs::CoreSession *>( m_handle );
             const std::string         memberKey   = std::string( gcs::Membership::kMembersKeyPrefix )
                                                     + spaceId + "/" + leaveSubject;
-            const auto dumpRecord = [&]( const char *tag ) {
+            const auto dumpRecord = [&]( const char *tag ) -> gcs::chat::MemberRecord {
                 const auto stored = liveSession.Get( memberKey );
-                ASSERT_TRUE( stored.has_value() );
+                EXPECT_TRUE( stored.has_value() ); // EXPECT, not ASSERT: this lambda returns a value
                 gcs::chat::MemberRecord storedRecord;
-                ASSERT_TRUE( storedRecord.ParseFromString( stored.value() ) );
+                EXPECT_TRUE( storedRecord.ParseFromString( stored.value() ) );
                 RecordProperty( tag,
                                 std::string( "explicit_leave=" )
                                     + ( storedRecord.explicit_leave() ? "1" : "0" )
