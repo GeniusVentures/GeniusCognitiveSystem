@@ -3,9 +3,9 @@ gsd_state_version: 1.0
 milestone: v1.0.1
 milestone_name: Coupling Remediation
 status: executing
-stopped_at: "pi7 Codex review COMPLETED 2026-12-10 (d07bab2, CHANGES-REQUIRED, 5 validated findings — all scope-reconciliation); reconciled execution scope written as 04.1-05-PLAN.md (2026-12-11); CI baseline of the unmodified audited adapter dispatched 2026-12-11 (run 48860238199, workflow_dispatch on gsd/phase-04.1-room-session-service @ 26077d0 — byte-identical source to HEAD, diff is .planning/-only); gate opens in 04.1-05 Task 0 when the baseline outcome + dependency inputs are recorded, then execute CR-01 / CR-02 / D-37 codec / D-39 fence in small commits"
-last_updated: "2026-12-11T19:45:00.000Z"
-last_activity: 2026-12-11 -- Codex verdict recorded (d07bab2); scope reconciled as 04.1-05; CI baseline dispatched
+stopped_at: "04.1 close-out Tasks 0-4 executed (head 48cc112): CR-01 verified green; CR-02 immediate-deletion + approval-completed verified green; D-37 codec goldens green; D-39 fence green (14/15 on the OSX lane). LEAVE case BLOCKED on D-CRDT-01 (04.1-05-SUMMARY.md): an authority-preserving CRDT write issued from a cold-restarted node never becomes visible — Leave() succeeds, the record never changes; SuperGenius CrdtSet's own winner rule says it should store, so the drop is in the post-restart delta-apply path outside GCS's blast radius. Escalated to the owner 2026-12-12 for a ruling: SuperGenius CRDT fix (separate submodule, per the storage-divergence ruling) vs a GCS-side accommodation. Task 5 (final-head 3-lane gate, code review, draft PR) waits on the leave case per the ruling's all-three-cases requirement"
+last_updated: "2026-12-12T04:55:00.000Z"
+last_activity: 2026-12-12 -- 04.1-05 Tasks 0-4 landed; leave case blocked on D-CRDT-01 (cross-layer CRDT cold-restart write drop), escalated to owner
 progress:
   total_phases: 11
   completed_phases: 4
