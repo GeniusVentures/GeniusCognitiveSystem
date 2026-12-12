@@ -1251,29 +1251,43 @@ namespace gcs::test
         EXPECT_TRUE( EndsWithKinds( leaveEvents,
                                     std::vector<std::string>{ "member_list", "room_list" } ) );
         EXPECT_EQ( CountKind( leaveEvents, "room_list" ), std::size_t{ 1 } );
-        // 04.1-05 diagnostics (one run): pinpoint why the leave term has not
-        // evicted — (i) did the leave write land with explicit_leave set, and
-        // (ii) does the post-leave record still pass the verified roster read
-        // (a re-subscribe replays the roster through MembersFor)? If (i) is
-        // true and (ii) drops the wallet, the verified read is rejecting the
-        // leave-preserved record; if both hold, the projection filter is at
-        // fault.
+        // 04.1-05 diagnostics: Leave() returned success yet the stored record
+        // read back pre-leave (run 48882564482). Discriminate: (i) field dump
+        // of the read-back record, (ii) a second read AFTER another
+        // subscribe/drain (eventual-write vs lost write), (iii) whether the
+        // verified roster read still carries the wallet.
         {
             auto                     &liveSession = *reinterpret_cast<gcs::CoreSession *>( m_handle );
             const std::string         memberKey   = std::string( gcs::Membership::kMembersKeyPrefix )
                                                     + spaceId + "/" + leaveSubject;
-            const auto                stored = liveSession.Get( memberKey );
-            ASSERT_TRUE( stored.has_value() );
-            gcs::chat::MemberRecord storedRecord;
-            ASSERT_TRUE( storedRecord.ParseFromString( stored.value() ) );
-            EXPECT_TRUE( storedRecord.explicit_leave() ); // (i) the write landed
+            const auto dumpRecord = [&]( const char *tag ) {
+                const auto stored = liveSession.Get( memberKey );
+                ASSERT_TRUE( stored.has_value() );
+                gcs::chat::MemberRecord storedRecord;
+                ASSERT_TRUE( storedRecord.ParseFromString( stored.value() ) );
+                RecordProperty( tag,
+                                std::string( "explicit_leave=" )
+                                    + ( storedRecord.explicit_leave() ? "1" : "0" )
+                                    + " leave_signature_len="
+                                    + std::to_string( storedRecord.leave_signature().size() )
+                                    + " updated_at_ms="
+                                    + std::to_string( storedRecord.updated_at_ms() )
+                                    + " address_matches="
+                                    + ( storedRecord.address() == leaveSubject ? "1" : "0" )
+                                    + " scope_matches="
+                                    + ( storedRecord.scope_id() == spaceId ? "1" : "0" ) );
+                return storedRecord;
+            };
+            const gcs::chat::MemberRecord firstRead = dumpRecord( "leave_probe_first_read" );
+            EXPECT_TRUE( firstRead.explicit_leave() ); // (i) the write landed
             ASSERT_EQ( gcs_subscribe( m_handle, kEventTopic, kFakeDartPort ), GCS_OK );
+            (void)g_pushedEvents.Take();
+            const gcs::chat::MemberRecord secondRead = dumpRecord( "leave_probe_second_read" );
+            EXPECT_TRUE( secondRead.explicit_leave() ); // (ii) not an eventual write
             const auto postLeaveRoster = FindLatestMemberList( g_pushedEvents.Take(), spaceId );
             ASSERT_TRUE( postLeaveRoster.has_value() );
-            RecordProperty( "post_leave_roster_size",
-                            std::to_string( postLeaveRoster->member_size() ) );
             EXPECT_NE( FindMember( postLeaveRoster.value(), leaveSubject ),
-                       nullptr ); // (ii) the record still verifies
+                       nullptr ); // (iii) the record still verifies
         }
         EXPECT_FALSE( RoomListCarriesTopic( leaveEvents, roomTopic ) ); // projection recomputed
 
