@@ -50,6 +50,7 @@
 
 #include "account/GeniusSigner.hpp"
 #include "test_gcs_member_helpers.hpp"
+#include "test_wait_condition.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -1280,11 +1281,41 @@ namespace gcs::test
             };
             const gcs::chat::MemberRecord firstRead = dumpRecord( "leave_probe_first_read" );
             EXPECT_TRUE( firstRead.explicit_leave() ); // (i) the write landed
+            // (ii) eventual vs lost: poll the key under the wait-condition
+            // template (no sleeps). A late landing within the timeout means
+            // Leave()'s CRDT write is applied asynchronously and the arm's
+            // immediate recompute reads stale state; never landing means the
+            // preserved-timestamp write is dropped outright.
+            bool leaveLanded = firstRead.explicit_leave();
+            ASSERT_TRUE( gcs::test::WaitForCondition(
+                [ & ]()
+                {
+                    if ( leaveLanded )
+                    {
+                        return true;
+                    }
+                    const auto stored = liveSession.Get( memberKey );
+                    if ( !stored.has_value() )
+                    {
+                        return false;
+                    }
+                    gcs::chat::MemberRecord current;
+                    if ( !current.ParseFromString( stored.value() ) )
+                    {
+                        return false;
+                    }
+                    leaveLanded = current.explicit_leave();
+                    return leaveLanded;
+                },
+                gcs::test::kWaitTimeout ) );
+            RecordProperty( "leave_probe_landed",
+                            leaveLanded ? "immediate_or_eventual" : "never_within_timeout" );
+            EXPECT_TRUE( leaveLanded ); // (ii)
+            // (iii) the verified roster read still carries the wallet (the
+            // replay batch is captured, not drained).
             ASSERT_EQ( gcs_subscribe( m_handle, kEventTopic, kFakeDartPort ), GCS_OK );
-            (void)g_pushedEvents.Take();
-            const gcs::chat::MemberRecord secondRead = dumpRecord( "leave_probe_second_read" );
-            EXPECT_TRUE( secondRead.explicit_leave() ); // (ii) not an eventual write
-            const auto postLeaveRoster = FindLatestMemberList( g_pushedEvents.Take(), spaceId );
+            const auto replayBatch     = g_pushedEvents.Take();
+            const auto postLeaveRoster = FindLatestMemberList( replayBatch, spaceId );
             ASSERT_TRUE( postLeaveRoster.has_value() );
             EXPECT_NE( FindMember( postLeaveRoster.value(), leaveSubject ),
                        nullptr ); // (iii) the record still verifies
