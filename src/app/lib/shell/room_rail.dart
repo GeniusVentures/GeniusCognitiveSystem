@@ -444,9 +444,14 @@ class _SpaceNode extends StatelessWidget {
           semanticLabel: space.name,
           onPressed: onToggle,
           child: Padding(
-            padding: EdgeInsets.symmetric(
-              horizontal: dimens.space6,
-              vertical: dimens.space2,
+            // End padding space2, not space6: the header's fixed content
+            // (chevron + the 48px affordance touch targets) is 182px wide,
+            // so symmetric space6 overflows a 200px host by 6px (#29).
+            padding: EdgeInsetsDirectional.only(
+              start: dimens.space6,
+              end: dimens.space2,
+              top: dimens.space2,
+              bottom: dimens.space2,
             ),
             child: ConstrainedBox(
               // UI-SPEC rail contract: 40px row content + space2*2 vertical
