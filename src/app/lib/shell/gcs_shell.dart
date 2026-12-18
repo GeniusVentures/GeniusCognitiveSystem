@@ -4,8 +4,9 @@
 /// [ChatMessageFlow] bound to [MessageFlowCubit]'s pushed
 /// `List<ChatFlowItem>`, and a bottom composer row inside the center column
 /// (the composer never sits under the rail). Phase 1 uses a plain
-/// `Row` + `Expanded` center region -- no hand-rolled responsive
-/// breakpoints. The shell synthesizes no message content (D-04): everything
+/// `Row` + `Expanded` center region; the rail is omitted below the design
+/// system's small breakpoint (see `_GCSChatState.build`). The shell
+/// synthesizes no message content (D-04): everything
 /// rendered arrives as pushed FFI events routed through the cubits below.
 library;
 
@@ -20,6 +21,7 @@ import 'package:frontend_scaffold/components/toast/toast_manager.dart';
 import 'package:frontend_scaffold/theme/scaffold_colors.dart';
 import 'package:frontend_scaffold/theme/scaffold_dimens.dart';
 import 'package:frontend_scaffold/theme/scaffold_theme.dart';
+import 'package:frontend_scaffold/utils/breakpoints.dart';
 
 import '../cubits/composer_cubit.dart';
 import '../cubits/members_cubit.dart';
@@ -144,6 +146,14 @@ class _GCSChatState extends State<GCSChat> {
 
   @override
   Widget build(BuildContext context) {
+    // Below the design system's small breakpoint the fixed 280px rail would
+    // squeeze the center column under the composer's 48px send touch target
+    // (35px RenderFlex overflow at a 360px phone width). The UI-SPEC rail
+    // contract makes the rail desktop-only ("phone layout replaces the rail
+    // with a drawer" -- not yet built), so narrow widths omit it instead of
+    // breaking the composer.
+    final bool showRail =
+        MediaQuery.of(context).size.width > ScaffoldBreakpoints.small;
     return MultiBlocProvider(
       providers: [
         BlocProvider<SessionCubit>.value(value: _sessionCubit),
@@ -156,12 +166,14 @@ class _GCSChatState extends State<GCSChat> {
         body: Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
-            const SizedBox(width: RoomRail.kWidth, child: RoomRail()),
-            VerticalDivider(
-              width: 1,
-              thickness: 1,
-              color: context.palette.borderSubtle,
-            ),
+            if (showRail) ...<Widget>[
+              const SizedBox(width: RoomRail.kWidth, child: RoomRail()),
+              VerticalDivider(
+                width: 1,
+                thickness: 1,
+                color: context.palette.borderSubtle,
+              ),
+            ],
             Expanded(
               child: Column(
                 children: <Widget>[
