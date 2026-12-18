@@ -10,26 +10,27 @@
 /// keyboard inset.
 ///
 /// The trailing `composer screenshots` group is skipped unless
-/// `COMPOSER_SHOTS_DIR` is set; it writes PNGs of the shell composer area
-/// (cropped from a full-shell RepaintBoundary capture).
+/// `COMPOSER_SHOTS_DIR` is set; it renders the REAL shell (rail + flow +
+/// composer) at each PR shot size and writes whole-window PNGs, with real
+/// SDK fonts (Roboto + MaterialIcons) loaded for that group only.
 library;
 
 import 'dart:io' show Directory, File, Platform;
-import 'dart:typed_data' show ByteData;
-import 'dart:ui'
-    as ui
-    show Canvas, Image, ImageByteFormat, Paint, PictureRecorder, Tristate;
+import 'dart:typed_data' show ByteData, Uint8List;
+import 'dart:ui' as ui show Image, ImageByteFormat, Tristate;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show RenderBox, RenderRepaintBoundary;
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/semantics.dart' show SemanticsData;
-import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:flutter/services.dart' show FontLoader, LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:flutter_app/cubits/composer_cubit.dart';
 import 'package:flutter_app/cubits/message_flow_cubit.dart';
 import 'package:flutter_app/cubits/rail_cubit.dart';
 import 'package:flutter_app/cubits/session_cubit.dart';
+import 'package:flutter_app/generated/chat/chat_message_flow.dart'
+    show ChatFlowItemTextBubble;
 import 'package:flutter_app/generated/proto/gcs_chat.pb.dart';
 import 'package:flutter_app/shell/gcs_shell.dart';
 import 'package:flutter_app/theme/gcs_theme.dart';
@@ -139,13 +140,16 @@ class _ComposerHarness {
       messageFlowCubit: flow,
       composerCubit: composer,
     );
+    // With a capture key the boundary wraps the WHOLE MaterialApp (not the
+    // home): toasts live in the Navigator overlay, an ancestor of `home`, so
+    // a home-level boundary would crop them out of the send-failed shot.
     await tester.pumpWidget(
-      MaterialApp(
-        theme: GcsTheme.light,
-        home: boundaryKey == null
-            ? shell
-            : RepaintBoundary(key: boundaryKey, child: shell),
-      ),
+      boundaryKey == null
+          ? MaterialApp(theme: GcsTheme.light, home: shell)
+          : RepaintBoundary(
+              key: boundaryKey,
+              child: MaterialApp(theme: GcsTheme.light, home: shell),
+            ),
     );
     return _ComposerHarness._(
       rail,
@@ -486,68 +490,120 @@ void main() {
   group(
     'composer screenshots',
     () {
-      late final Directory shotsDir = Directory(
-        Platform.environment['COMPOSER_SHOTS_DIR']!,
+      setUpAll(() {
+        _shotsDir.createSync(recursive: true);
+        return _loadShotFonts();
+      });
+
+      testWidgets('shot: desktop 1440x900 ready with typed draft', (
+        WidgetTester tester,
+      ) async {
+        await _captureReadyShell(
+          tester,
+          physical: const Size(1440, 900),
+          name: 'desktop-1440x900',
+        );
+      });
+
+      testWidgets('shot: desktop 1024x768 ready with typed draft', (
+        WidgetTester tester,
+      ) async {
+        await _captureReadyShell(
+          tester,
+          physical: const Size(1024, 768),
+          name: 'desktop-1024x768',
+        );
+      });
+
+      testWidgets('shot: tablet 768x1024 ready with typed draft', (
+        WidgetTester tester,
+      ) async {
+        await _captureReadyShell(
+          tester,
+          physical: const Size(768, 1024),
+          name: 'tablet-768x1024',
+        );
+      });
+
+      testWidgets('shot: mobile 390x844 ready with keyboard open', (
+        WidgetTester tester,
+      ) async {
+        await _captureReadyShell(
+          tester,
+          physical: const Size(390, 844),
+          name: 'mobile-390x844',
+          keyboardInset: 336,
+        );
+      });
+
+      testWidgets('shot: mobile 360x640 ready with keyboard open (smallest)', (
+        WidgetTester tester,
+      ) async {
+        await _captureReadyShell(
+          tester,
+          physical: const Size(360, 640),
+          name: 'mobile-360x640',
+          keyboardInset: 336,
+        );
+      });
+
+      testWidgets(
+        'shot: desktop 1280x800 disabled (session not ready, hint shows)',
+        (WidgetTester tester) async {
+          tester.view.physicalSize = const Size(1280, 800);
+          tester.view.devicePixelRatio = 1.0;
+          addTearDown(tester.view.reset);
+
+          final GlobalKey boundaryKey = GlobalKey();
+          final _ComposerHarness h = await _ComposerHarness.pump(
+            tester,
+            boundaryKey: boundaryKey,
+          );
+          _seedJoinedRooms(h.rail, _shotRooms);
+          await tester.pump();
+          _seedShotFlow(h.flow);
+          await tester.tap(find.text(_shotSelectedRoom));
+          await _pumpUntil(tester, () => h.composer.state.activeRoom != null);
+          await tester.pump(const Duration(milliseconds: 100));
+          await _drainLayoutErrors(tester);
+          await _captureWholeScreen(
+            tester,
+            boundaryKey,
+            File('${_shotsDir.path}/disabled-desktop-1280x800.png'),
+          );
+        },
       );
 
-      setUpAll(() => shotsDir.createSync(recursive: true));
-
-      testWidgets('ready with typed draft', (WidgetTester tester) async {
-        final GlobalKey boundaryKey = GlobalKey();
-        final _ComposerHarness h = await _ComposerHarness.pump(
-          tester,
-          boundaryKey: boundaryKey,
-        );
-        _seedJoinedRooms(h.rail, <String>['smoke-test']);
-        await tester.pump();
-        await h.selectRoomAndReady(tester, 'smoke-test');
-        await tester.enterText(_composerField, 'hello from the shot');
-        await tester.pump();
-        await _captureComposerArea(
-          tester,
-          boundaryKey,
-          File('${shotsDir.path}/composer-ready-typed.png'),
-        );
-      });
-
-      testWidgets('disabled (session not ready)', (WidgetTester tester) async {
-        final GlobalKey boundaryKey = GlobalKey();
-        final _ComposerHarness h = await _ComposerHarness.pump(
-          tester,
-          boundaryKey: boundaryKey,
-        );
-        _seedJoinedRooms(h.rail, <String>['smoke-test']);
-        await tester.pump();
-        await tester.tap(find.text('smoke-test'));
-        await _pumpUntil(tester, () => h.composer.state.activeRoom != null);
-        await tester.pump();
-        await _captureComposerArea(
-          tester,
-          boundaryKey,
-          File('${shotsDir.path}/composer-disabled.png'),
-        );
-      });
-
-      testWidgets('narrow with keyboard inset', (WidgetTester tester) async {
-        tester.view.physicalSize = const Size(360, 640);
+      testWidgets('shot: desktop 1280x800 send failed (toast visible)', (
+        WidgetTester tester,
+      ) async {
+        tester.view.physicalSize = const Size(1280, 800);
         tester.view.devicePixelRatio = 1.0;
-        tester.view.viewInsets = FakeViewPadding(bottom: 300);
         addTearDown(tester.view.reset);
 
         final GlobalKey boundaryKey = GlobalKey();
         final _ComposerHarness h = await _ComposerHarness.pump(
           tester,
+          transport: _RecordingTransport()..accept = false,
           boundaryKey: boundaryKey,
         );
-        _seedJoinedRooms(h.rail, <String>['smoke-test']);
+        _seedJoinedRooms(h.rail, _shotRooms);
         await tester.pump();
-        await h.selectRoomAndReady(tester, 'smoke-test');
-        await tester.enterText(_composerField, 'narrow keyboard');
+        _seedShotFlow(h.flow);
+        await h.selectRoomAndReady(tester, _shotSelectedRoom);
+        await tester.enterText(_composerField, _shotDraft);
+        await tester.tap(find.byIcon(Icons.send));
         await tester.pump();
-        await _captureComposerArea(
+        await _pumpUntil(
+          tester,
+          () => find.text(kSendFailedToastTitle).evaluate().isNotEmpty,
+        );
+        await tester.pump(const Duration(milliseconds: 300));
+        await _drainLayoutErrors(tester);
+        await _captureWholeScreen(
           tester,
           boundaryKey,
-          File('${shotsDir.path}/composer-narrow-inset.png'),
+          File('${_shotsDir.path}/send-failed-desktop-1280x800.png'),
         );
       });
     },
@@ -557,9 +613,191 @@ void main() {
   );
 }
 
-/// Captures the whole shell through [boundaryKey] at logical resolution and
-/// writes the composer area (16px context margin) cropped out of it.
-Future<void> _captureComposerArea(
+// ---------------------------------------------------------------------------
+// PR screenshot capture helpers (composer screenshots group only)
+// ---------------------------------------------------------------------------
+
+/// Output directory for the capture group (`COMPOSER_SHOTS_DIR`). Top-level
+/// finals initialize lazily, so the always-on tests never touch the
+/// environment contract.
+final Directory _shotsDir = Directory(
+  Platform.environment['COMPOSER_SHOTS_DIR']!,
+);
+
+/// Rooms of the shot space 'ops' (the space name is fixed inside
+/// [_seedJoinedRooms]); one is selected for the ready captures.
+const List<String> _shotRooms = <String>[
+  'general',
+  'build-status',
+  'release-notes',
+];
+
+/// The room the ready captures select (the composer hint names it).
+const String _shotSelectedRoom = 'build-status';
+
+/// The typed composer draft. `_ComposerBar` wires `ScaffoldComposer` without
+/// `maxLines`, so the field is SINGLE-LINE (the atom takes `maxLines` but
+/// the shell never passes one): the draft renders as one horizontally
+/// scrolled row, not 3+ rows.
+const String _shotDraft =
+    'Rolled the staging build to 4.1.2. Two failures in the room-session '
+    'suite, both flaky on the slave lane. Re-running now and I will post the '
+    'result here before the end of the day.';
+
+/// Realistic room content for the captures: pushed through the same
+/// `MessageFlowCubit` mapping the shell tests use (proto snapshot -> variant
+/// axes via `buildChatFlowItemBubble`), with two different peer senders
+/// (full wallet addresses, truncated to the display short-form by the
+/// cubit's own rule) and one self message — one short line, one long line
+/// that wraps.
+void _seedShotFlow(MessageFlowCubit flow) {
+  ChatMessageState peer(String id, String sender, String text) {
+    return ChatMessageState()
+      ..id = id
+      ..role = MessageRole.MESSAGE_ROLE_USER_PEER
+      ..state = MessageState.MESSAGE_STATE_COMPLETE
+      ..text = text
+      ..sender = sender;
+  }
+
+  flow.append(
+    flow.buildChatFlowItemTextBubble(
+      peer(
+        'shot-m1',
+        '0x71c39f8a2d4e6b0a9c8d7e6f5a4b3c2d1e0f4a5b',
+        'staging-2 is green on build 4.1.2-rc1',
+      ),
+    ),
+  );
+  flow.append(
+    const ChatFlowItemTextBubble(
+      instanceId: 'shot-m2',
+      role: 'user_self',
+      text: 'release notes draft is in the doc, review when you can',
+    ),
+  );
+  flow.append(
+    flow.buildChatFlowItemTextBubble(
+      peer(
+        'shot-m3',
+        '0x9d2b64c1f7a3e850d6c4b2a1908f7e6d5c4b3a29',
+        'room-session suite run #2214 on staging-2: 40 passed, 2 failed — '
+            'both flaky (leave/rejoin race and the cold-restart CRDT probe). '
+            'Re-running the two jobs on the same commit now; if they stay green '
+            'I tag 4.1.2 and post the signed bundle here.',
+      ),
+    ),
+  );
+}
+
+/// Directory holding the Flutter SDK's real UI fonts. `GCS_SHOTS_FONT_DIR`
+/// overrides; otherwise derived from the test runner binary
+/// (`<sdk>/bin/cache/artifacts/engine/<host>/flutter_tester` -> two levels
+/// up lands on `artifacts`, beside `material_fonts`).
+Directory _shotFontDirectory() {
+  final String? override = Platform.environment['GCS_SHOTS_FONT_DIR'];
+  if (override != null) {
+    return Directory(override);
+  }
+  final Directory artifacts = File(
+    Platform.resolvedExecutable,
+  ).parent.parent.parent;
+  return Directory('${artifacts.path}/material_fonts');
+}
+
+/// Loads real fonts for the capture group only. The flutter_test default
+/// (Ahem) draws every glyph as a black block. `GcsTheme` sets no
+/// `fontFamily`, so M3 typography resolves the platform default — Roboto —
+/// and the icon font covers `Icons.send`. The font FILES stay in the SDK
+/// cache; nothing is committed.
+Future<void> _loadShotFonts() async {
+  final Directory fontDir = _shotFontDirectory();
+  debugPrint('shot fonts: ${fontDir.path}');
+  Future<void> load(String family, List<String> files) async {
+    final FontLoader loader = FontLoader(family);
+    for (final String file in files) {
+      final File fontFile = File('${fontDir.path}/$file');
+      if (!fontFile.existsSync()) {
+        throw StateError(
+          'shot font missing: ${fontFile.path} — set GCS_SHOTS_FONT_DIR to '
+          'the Flutter SDK material_fonts directory',
+        );
+      }
+      final Uint8List bytes = fontFile.readAsBytesSync();
+      loader.addFont(Future<ByteData>.value(ByteData.sublistView(bytes)));
+    }
+    await loader.load();
+  }
+
+  await load('Roboto', <String>[
+    'Roboto-Regular.ttf',
+    'Roboto-Medium.ttf',
+    'Roboto-Bold.ttf',
+  ]);
+  await load('MaterialIcons', <String>['MaterialIcons-Regular.otf']);
+}
+
+/// Consumes and reports pending frame exceptions instead of letting them
+/// fail the test. The fixed shell must produce none; a BEFORE-fix one-off
+/// render (old `gcs_shell.dart`, rail forced on at phone width) overflows
+/// the composer action row by design, and the shot must still capture the
+/// painted overflow stripes.
+Future<void> _drainLayoutErrors(WidgetTester tester) async {
+  for (int i = 0; i < 16; i++) {
+    final dynamic pending = tester.takeException();
+    if (pending == null) {
+      return;
+    }
+    debugPrint('shot frame reported: $pending');
+  }
+}
+
+/// Pumps the full shell at [physical] logical pixels (devicePixelRatio 1)
+/// with the shot fixtures (space, flow, selected room, ready session) and
+/// the typed draft, then captures the whole window to `[name].png`.
+/// [keyboardInset] reserves a fake on-screen keyboard (viewInsets bottom)
+/// so the composer sits above it.
+Future<void> _captureReadyShell(
+  WidgetTester tester, {
+  required Size physical,
+  required String name,
+  double keyboardInset = 0,
+  _RecordingTransport? transport,
+}) async {
+  tester.view.physicalSize = physical;
+  tester.view.devicePixelRatio = 1.0;
+  if (keyboardInset > 0) {
+    tester.view.viewInsets = FakeViewPadding(bottom: keyboardInset);
+  }
+  addTearDown(tester.view.reset);
+
+  final GlobalKey boundaryKey = GlobalKey();
+  final _ComposerHarness h = await _ComposerHarness.pump(
+    tester,
+    transport: transport,
+    boundaryKey: boundaryKey,
+  );
+  _seedJoinedRooms(h.rail, _shotRooms);
+  await tester.pump();
+  _seedShotFlow(h.flow);
+  await h.selectRoomAndReady(tester, _shotSelectedRoom);
+  await tester.enterText(_composerField, _shotDraft);
+  await tester.pump();
+  // One more frame for the caret and the single-line field's horizontal
+  // scroll offset (both settle in the frame after the edit, never a sleep).
+  await tester.pump(const Duration(milliseconds: 100));
+  await _drainLayoutErrors(tester);
+  await _captureWholeScreen(
+    tester,
+    boundaryKey,
+    File('${_shotsDir.path}/$name.png'),
+  );
+}
+
+/// Captures the whole shell window through [boundaryKey] at logical
+/// resolution (devicePixelRatio 1) and writes the full-screen PNG — no
+/// crop: the PR shots show rail + flow + composer together.
+Future<void> _captureWholeScreen(
   WidgetTester tester,
   GlobalKey boundaryKey,
   File outFile,
@@ -568,33 +806,13 @@ Future<void> _captureComposerArea(
     final RenderRepaintBoundary boundary =
         boundaryKey.currentContext!.findRenderObject()!
             as RenderRepaintBoundary;
-    final ui.Image full = await boundary.toImage(pixelRatio: 1.0);
-    final RenderBox composerBox = tester.renderObject(
-      find.byType(ScaffoldComposer),
-    );
-    final Rect composerRect = Rect.fromPoints(
-      composerBox.localToGlobal(Offset.zero),
-      composerBox.localToGlobal(composerBox.size.bottomRight(Offset.zero)),
-    );
-    final Rect src = composerRect
-        .inflate(16)
-        .intersect(
-          Rect.fromLTWH(0, 0, full.width.toDouble(), full.height.toDouble()),
-        );
-    final ui.PictureRecorder recorder = ui.PictureRecorder();
-    final ui.Canvas canvas = ui.Canvas(recorder);
-    canvas.drawImageRect(full, src, Offset.zero & src.size, ui.Paint());
-    final ui.Image cropped = await recorder.endRecording().toImage(
-      src.width.ceil(),
-      src.height.ceil(),
-    );
-    final ByteData? bytes = await cropped.toByteData(
+    final ui.Image image = await boundary.toImage(pixelRatio: 1.0);
+    final ByteData? bytes = await image.toByteData(
       format: ui.ImageByteFormat.png,
     );
     await outFile.writeAsBytes(
       bytes!.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes),
     );
-    full.dispose();
-    cropped.dispose();
+    image.dispose();
   });
 }
