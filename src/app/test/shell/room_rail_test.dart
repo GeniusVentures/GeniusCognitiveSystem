@@ -1,0 +1,417 @@
+/// RoomRail widget tests (issue #29: truncated room/space names must stay
+/// distinguishable).
+///
+/// Pumps the rail standalone (the chat_shell_test harness shape: injected
+/// RailCubit/MembersCubit plus an inert SessionCubit double, no FFI) with a
+/// synthetic catalog of long names sharing one visible prefix. Proves: rows
+/// stay overflow-free at the 280px rail contract, a 200px host and 2.0x
+/// text scale while every affordance stays hittable; each row's FULL name is
+/// carried by exactly ONE semantics node (no double announcement); hover
+/// (mouse) and long press (touch) reveal the full name through a Material
+/// tooltip for space, nested-room and standalone-room rows; and revealing a
+/// name never selects, opens a dialog or publishes a command.
+library;
+
+import 'dart:ui' show PointerDeviceKind;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:flutter_app/cubits/members_cubit.dart';
+import 'package:flutter_app/cubits/rail_cubit.dart';
+import 'package:flutter_app/cubits/session_cubit.dart';
+import 'package:flutter_app/generated/proto/gcs_chat.pb.dart';
+import 'package:flutter_app/shell/room_rail.dart';
+import 'package:flutter_app/theme/gcs_theme.dart';
+import 'package:frontend_scaffold/components/bottom_drawer/responsive_drawer.dart';
+import 'package:frontend_scaffold/components/scaffold_pressable.dart';
+
+/// Space name fixture: same visible prefix as [_kSpaceApac] once the 280px
+/// rail ellipsizes it.
+const String _kSpaceEmea = 'Quarterly research planning space - EMEA';
+
+/// Space name fixture sharing [_kSpaceEmea]'s visible prefix.
+const String _kSpaceApac = 'Quarterly research planning space - APAC';
+
+/// Nested room fixture under [_kSpaceEmea].
+const String _kRoomEmea = 'Quarterly research planning room - EMEA focus';
+
+/// Nested room fixture under [_kSpaceApac].
+const String _kRoomApac = 'Quarterly research planning room - APAC sync';
+
+/// Joined standalone room fixture.
+const String _kRoomSolo1 = 'Quarterly research planning room - global standup';
+
+/// Catalog-but-not-joined standalone room fixture (dimmed row, T-02-11).
+const String _kRoomSolo2 = 'Quarterly research planning room - global review';
+
+/// Inert [SessionCubit] recording every published command so tests can
+/// assert that revealing a name never reaches the transport seam.
+class _RecordingSessionCubit extends SessionCubit {
+  /// Creates an inert session (no bindings -> no FFI).
+  _RecordingSessionCubit() : super();
+
+  /// Every command handed to the transport seam, in order.
+  final List<GcsCommand> commands = <GcsCommand>[];
+
+  @override
+  bool publishCommand(GcsCommand command) {
+    commands.add(command);
+    // Mirrors the inert (no-bindings) session: nothing is accepted.
+    return false;
+  }
+}
+
+/// Wait-condition template (never a sleep): pumps 16ms fake-clock frames
+/// until [condition] holds, bounded by [maxFrames] (cubit emits travel
+/// through an async broadcast controller before the widget rebuilds).
+Future<void> _pumpUntil(
+  WidgetTester tester,
+  bool Function() condition, {
+  int maxFrames = 20,
+}) async {
+  for (int i = 0; i < maxFrames && !condition(); i++) {
+    await tester.pump(const Duration(milliseconds: 16));
+  }
+}
+
+/// Pushes the synthetic long-name catalog: two spaces (one nested room
+/// each) plus two standalone rooms, all but [_kRoomSolo2] joined.
+void _pushCatalog(RailCubit rail) {
+  rail.setTree(
+    <SpaceRecord>[
+      SpaceRecord()
+        ..id = 'space-emea'
+        ..name = _kSpaceEmea
+        ..isPublic = true,
+      SpaceRecord()
+        ..id = 'space-apac'
+        ..name = _kSpaceApac
+        ..isPublic = true,
+    ],
+    <RoomRecord>[
+      RoomRecord()
+        ..id = 'room-emea'
+        ..name = _kRoomEmea
+        ..parentSpaceId = 'space-emea',
+      RoomRecord()
+        ..id = 'room-apac'
+        ..name = _kRoomApac
+        ..parentSpaceId = 'space-apac',
+      RoomRecord()
+        ..id = 'room-solo-1'
+        ..name = _kRoomSolo1,
+      RoomRecord()
+        ..id = 'room-solo-2'
+        ..name = _kRoomSolo2,
+    ],
+  );
+  rail.setRooms(<String>[
+    'gcs/chat/room-emea',
+    'gcs/chat/room-apac',
+    'gcs/chat/room-solo-1',
+  ]);
+}
+
+/// Pumps the rail at [width] and [textScaler] with the given cubits.
+Future<void> _pumpRail(
+  WidgetTester tester, {
+  required RailCubit rail,
+  required MembersCubit members,
+  required _RecordingSessionCubit session,
+  double width = RoomRail.kWidth,
+  TextScaler textScaler = TextScaler.noScaling,
+}) async {
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: GcsTheme.light,
+      builder: (BuildContext context, Widget? child) {
+        return MediaQuery(
+          data: MediaQuery.of(context).copyWith(textScaler: textScaler),
+          child: child!,
+        );
+      },
+      home: Scaffold(
+        body: MultiBlocProvider(
+          providers: [
+            BlocProvider<RailCubit>.value(value: rail),
+            BlocProvider<MembersCubit>.value(value: members),
+            BlocProvider<SessionCubit>.value(value: session),
+          ],
+          child: Center(
+            child: SizedBox(width: width, child: const RoomRail()),
+          ),
+        ),
+      ),
+    ),
+  );
+  _pushCatalog(rail);
+  await tester.pump();
+}
+
+/// How often [name] appears as an exact newline-delimited segment of a
+/// semantics label in [node]'s subtree. The framework merges the standalone
+/// row label with its members affordance ("NAME\nView members of NAME"), so
+/// a name can ride inside a combined label; segment counting sees both shapes.
+int _labelSegmentCount(SemanticsNode node, String name) {
+  int count = 0;
+  void visit(SemanticsNode current) {
+    count += current.label.split('\n').where((String s) => s == name).length;
+    current.visitChildren((SemanticsNode child) {
+      visit(child);
+      return true;
+    });
+  }
+
+  visit(node);
+  return count;
+}
+
+/// Asserts every rail affordance renders and is hit-testable at its center.
+void _expectAffordancesHittable() {
+  // Members affordance: one per space node and per standalone row (the
+  // affordance set is role-gated, not join-gated -- dimmed rows keep it).
+  // Only three are pointer-reachable: the unjoined standalone row is wrapped
+  // in ScaffoldDisabledOverlay's IgnorePointer (T-02-11).
+  expect(find.byIcon(Icons.group_outlined), findsNWidgets(4));
+  expect(find.byIcon(Icons.group_outlined).hitTestable(), findsNWidgets(3));
+  // Edit and new-room affordances live on space nodes only; Icons.add also
+  // backs the toolbar create button.
+  expect(find.byIcon(Icons.edit_outlined), findsNWidgets(2));
+  expect(find.byIcon(Icons.edit_outlined).hitTestable(), findsNWidgets(2));
+  expect(find.byIcon(Icons.add), findsNWidgets(3));
+  expect(find.byIcon(Icons.add).hitTestable(), findsNWidgets(3));
+}
+
+void main() {
+  testWidgets(
+    'long same-prefix names stay overflow-free at 280px and a 200px host',
+    (WidgetTester tester) async {
+      for (final double width in <double>[RoomRail.kWidth, 200]) {
+        final RailCubit rail = RailCubit();
+        final MembersCubit members = MembersCubit();
+        final _RecordingSessionCubit session = _RecordingSessionCubit();
+        addTearDown(members.close);
+        addTearDown(session.close);
+        addTearDown(rail.close);
+
+        await _pumpRail(
+          tester,
+          rail: rail,
+          members: members,
+          session: session,
+          width: width,
+        );
+
+        // All six rows render their full-name Text (visual truncation does
+        // not change the widget's data).
+        for (final String name in <String>[
+          _kSpaceEmea,
+          _kSpaceApac,
+          _kRoomEmea,
+          _kRoomApac,
+          _kRoomSolo1,
+          _kRoomSolo2,
+        ]) {
+          expect(find.text(name), findsOneWidget, reason: name);
+        }
+        expect(tester.takeException(), isNull, reason: 'width $width');
+        _expectAffordancesHittable();
+      }
+    },
+  );
+
+  testWidgets('2.0x text scale keeps rows overflow-free', (
+    WidgetTester tester,
+  ) async {
+    final RailCubit rail = RailCubit();
+    final MembersCubit members = MembersCubit();
+    final _RecordingSessionCubit session = _RecordingSessionCubit();
+    addTearDown(members.close);
+    addTearDown(session.close);
+    addTearDown(rail.close);
+
+    await _pumpRail(
+      tester,
+      rail: rail,
+      members: members,
+      session: session,
+      textScaler: TextScaler.linear(2.0),
+    );
+
+    expect(tester.takeException(), isNull);
+    _expectAffordancesHittable();
+  });
+
+  testWidgets('each row announces its full name exactly once', (
+    WidgetTester tester,
+  ) async {
+    final RailCubit rail = RailCubit();
+    final MembersCubit members = MembersCubit();
+    final _RecordingSessionCubit session = _RecordingSessionCubit();
+    addTearDown(members.close);
+    addTearDown(session.close);
+    addTearDown(rail.close);
+
+    await _pumpRail(tester, rail: rail, members: members, session: session);
+
+    final SemanticsHandle handle = tester.ensureSemantics();
+    final SemanticsNode root = tester.getSemantics(find.byType(RoomRail));
+    for (final String name in <String>[
+      _kSpaceEmea,
+      _kSpaceApac,
+      _kRoomEmea,
+      _kRoomApac,
+      _kRoomSolo1,
+      _kRoomSolo2,
+    ]) {
+      // Announced exactly once: not zero (never truncated for screen
+      // readers), not two (no double announcement from the name sitting on
+      // both the pressable and its text child, as on the pre-fix space rows).
+      expect(_labelSegmentCount(root, name), 1, reason: name);
+    }
+    // Affordance labels are unchanged by the name reveal. The standalone
+    // row's members label lives inside the framework-merged row label, so
+    // match it by pattern (bySemanticsLabel's guidance for combined labels)
+    // rather than string equality.
+    expect(
+      find.bySemanticsLabel('View members of $_kSpaceEmea'),
+      findsOneWidget,
+    );
+    expect(find.bySemanticsLabel('Edit space $_kSpaceApac'), findsOneWidget);
+    expect(find.bySemanticsLabel('New room in $_kSpaceEmea'), findsOneWidget);
+    expect(
+      find.bySemanticsLabel(
+        RegExp('View members of ${RegExp.escape(_kRoomSolo1)}'),
+      ),
+      findsOneWidget,
+    );
+    handle.dispose();
+  });
+
+  testWidgets('mouse hover reveals the full name in a tooltip', (
+    WidgetTester tester,
+  ) async {
+    final RailCubit rail = RailCubit();
+    final MembersCubit members = MembersCubit();
+    final _RecordingSessionCubit session = _RecordingSessionCubit();
+    addTearDown(members.close);
+    addTearDown(session.close);
+    addTearDown(rail.close);
+
+    await _pumpRail(tester, rail: rail, members: members, session: session);
+
+    final TestGesture mouse = await tester.createGesture(
+      kind: PointerDeviceKind.mouse,
+    );
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    await tester.pump();
+
+    for (final String name in <String>[_kSpaceEmea, _kRoomApac, _kRoomSolo1]) {
+      await mouse.moveTo(tester.getCenter(find.text(name)));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      // Row Text + tooltip bubble both carry the exact full name.
+      expect(find.text(name), findsNWidgets(2), reason: name);
+    }
+
+    // Revealing a name selects nothing, opens nothing, publishes nothing.
+    expect(rail.state.activeRoom, isNull);
+    expect(find.byType(ResponsiveDrawer), findsNothing);
+    expect(session.commands, isEmpty);
+  });
+
+  testWidgets('touch long press reveals the full name in a tooltip', (
+    WidgetTester tester,
+  ) async {
+    final RailCubit rail = RailCubit();
+    final MembersCubit members = MembersCubit();
+    final _RecordingSessionCubit session = _RecordingSessionCubit();
+    addTearDown(members.close);
+    addTearDown(session.close);
+    addTearDown(rail.close);
+
+    await _pumpRail(tester, rail: rail, members: members, session: session);
+
+    for (final String name in <String>[_kSpaceApac, _kRoomEmea, _kRoomSolo1]) {
+      await tester.longPress(find.text(name));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text(name), findsNWidgets(2), reason: name);
+      // Dismiss before the next reveal. Use the tooltip's tap-anywhere
+      // dismissal, not its 1500ms auto-dismiss timer: under fake-async, a
+      // frame pumped between pointer-up and that timer leaves the fade-out
+      // mid-flight (continuous vsync on a real display finishes it fine).
+      await tester.tapAt(const Offset(50, 300));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text(name), findsOneWidget, reason: name);
+    }
+
+    // The space long press neither collapsed the node (rooms still listed)...
+    expect(find.text(_kRoomApac), findsOneWidget);
+    // ...nor selected, opened or published anything.
+    expect(rail.state.activeRoom, isNull);
+    expect(find.byType(ResponsiveDrawer), findsNothing);
+    expect(session.commands, isEmpty);
+  });
+
+  testWidgets('tap selects the right room; revealing a name changes nothing', (
+    WidgetTester tester,
+  ) async {
+    final RailCubit rail = RailCubit();
+    final MembersCubit members = MembersCubit();
+    final _RecordingSessionCubit session = _RecordingSessionCubit();
+    addTearDown(members.close);
+    addTearDown(session.close);
+    addTearDown(rail.close);
+
+    await _pumpRail(tester, rail: rail, members: members, session: session);
+
+    await tester.tap(find.text(_kRoomEmea));
+    await _pumpUntil(tester, () => rail.state.activeRoom != null);
+    expect(rail.state.activeRoom, 'gcs/chat/room-emea');
+
+    // Hover reveal must not move the selection.
+    final TestGesture mouse = await tester.createGesture(
+      kind: PointerDeviceKind.mouse,
+    );
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    await tester.pump();
+    await mouse.moveTo(tester.getCenter(find.text(_kSpaceApac)));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text(_kSpaceApac), findsNWidgets(2));
+    await mouse.moveTo(Offset(1, 1));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(rail.state.activeRoom, 'gcs/chat/room-emea');
+
+    // Long-press reveal must not move the selection either.
+    await tester.longPress(find.text(_kRoomSolo1));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text(_kRoomSolo1), findsNWidgets(2));
+    expect(rail.state.activeRoom, 'gcs/chat/room-emea');
+    expect(find.byType(ResponsiveDrawer), findsNothing);
+    expect(session.commands, isEmpty);
+
+    // Catalog-but-not-joined row stays a disabled pressable (T-02-11) and
+    // tapping it selects nothing.
+    final ScaffoldPressable soloRow = tester.widget<ScaffoldPressable>(
+      find
+          .ancestor(
+            of: find.text(_kRoomSolo2),
+            matching: find.byType(ScaffoldPressable),
+          )
+          .first,
+    );
+    expect(soloRow.disabled, isTrue);
+    await tester.tap(find.text(_kRoomSolo2), warnIfMissed: false);
+    await tester.pump();
+    expect(rail.state.activeRoom, 'gcs/chat/room-emea');
+  });
+}

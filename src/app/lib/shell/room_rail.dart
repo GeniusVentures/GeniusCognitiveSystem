@@ -441,7 +441,8 @@ class _SpaceNode extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
         ScaffoldPressable(
-          semanticLabel: space.name,
+          // No semanticLabel: the name Text below is the single semantics
+          // node announcing the name; a label here announced it twice (#29).
           onPressed: onToggle,
           child: Padding(
             // End padding space2, not space6: the header's fixed content
@@ -475,9 +476,8 @@ class _SpaceNode extends StatelessWidget {
                   ),
                   SizedBox(width: dimens.space3),
                   Flexible(
-                    child: Text(
-                      space.name,
-                      overflow: TextOverflow.ellipsis,
+                    child: _NodeNameText(
+                      name: space.name,
                       style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                         color: context.palette.textPrimary,
                       ),
@@ -697,6 +697,33 @@ class _NodeMetadataLine extends StatelessWidget {
   }
 }
 
+/// Node name with the issue #29 reveal: the rail ellipsizes long names, so
+/// two names sharing a visible prefix look identical. A Material tooltip
+/// shows the full name on hover (pointer) and long press (touch) without
+/// adding a custom gesture or widening the row.
+///
+/// excludeFromSemantics keeps the tooltip bubble out of the semantics tree:
+/// the [Text] below stays the single node announcing the full name.
+class _NodeNameText extends StatelessWidget {
+  /// Creates the row name, truncated in the row and revealed via tooltip.
+  const _NodeNameText({required this.name, required this.style});
+
+  /// The full node name.
+  final String name;
+
+  /// Row text style (space and room rows differ in color).
+  final TextStyle? style;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: name,
+      excludeFromSemantics: true,
+      child: Text(name, overflow: TextOverflow.ellipsis, style: style),
+    );
+  }
+}
+
 /// One catalog room row (nested under a space, or standalone). Joined rows
 /// follow the Phase 1 row contract (selected = accent tint + textPrimary,
 /// else textSecondary, tap selects). Catalog-but-not-joined rows are
@@ -786,9 +813,8 @@ class _TreeRoomRow extends StatelessWidget {
                 Icon(Icons.chat_bubble_outline, color: foreground),
                 SizedBox(width: dimens.space3),
                 Expanded(
-                  child: Text(
-                    room.name,
-                    overflow: TextOverflow.ellipsis,
+                  child: _NodeNameText(
+                    name: room.name,
                     style: Theme.of(
                       context,
                     ).textTheme.bodyMedium?.copyWith(color: foreground),
