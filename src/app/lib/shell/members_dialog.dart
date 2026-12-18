@@ -66,6 +66,14 @@ const String kInviteViewDoneLabel = 'Done';
 /// Copy-success compact pill (no title => pill density, not a card).
 const String kInviteLinkCopiedMessage = 'Invite link copied';
 
+/// Copy-failure alert title: the clipboard write itself was refused, so the
+/// user must copy again rather than trust a paste (issue #30).
+const String kErrorCouldNotCopyLink = "Couldn't copy link";
+
+/// Copy-failure alert body; names the recovery action, never the link or
+/// the platform error (the URL is a capability token).
+const String kInviteLinkCopyFailedMessage = 'Tap Copy link to try again.';
+
 /// Member-list empty state.
 const String kNoMembersHeadline = 'No members yet';
 const String kNoMembersBody = 'Invite someone to this space to get started.';
@@ -673,11 +681,21 @@ class _InviteLinkView extends StatelessWidget {
 
 /// The pushed-link content: a read-only monospace surface plus the helper
 /// line and the accent "Copy link" action.
-class _InviteLinkContent extends StatelessWidget {
+///
+/// Stateful only for the in-flight copy guard (issue #30): the confirmation
+/// must wait for the platform write to settle.
+class _InviteLinkContent extends StatefulWidget {
   const _InviteLinkContent({required this.link});
 
   /// The pushed `gcs://invite/...` capability URL.
   final String link;
+
+  @override
+  State<_InviteLinkContent> createState() => _InviteLinkContentState();
+}
+
+class _InviteLinkContentState extends State<_InviteLinkContent> {
+  bool _copyInFlight = false;
 
   @override
   Widget build(BuildContext context) {
@@ -690,7 +708,7 @@ class _InviteLinkContent extends StatelessWidget {
           padding: EdgeInsets.all(dimens.space4),
           child: SelectionArea(
             child: Text(
-              link,
+              widget.link,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               // The design system registers no monospace face; the generic
@@ -715,17 +733,42 @@ class _InviteLinkContent extends StatelessWidget {
           child: _PillButton(
             label: kCopyLinkLabel,
             fill: context.palette.lightGreenPrimary,
-            onPressed: () => _copyLink(context),
+            onPressed: _copyLink,
           ),
         ),
       ],
     );
   }
 
-  /// Copies the link and confirms with the compact success pill (no title).
-  void _copyLink(BuildContext context) {
-    Clipboard.setData(ClipboardData(text: link));
-    showToast(context, kInviteLinkCopiedMessage, type: ToastType.success);
+  /// Copies the link and toasts only after the platform write settles: the
+  /// success pill once it lands, a retryable error card if it is refused --
+  /// never a confirmation for a copy that did not happen (issue #30).
+  Future<void> _copyLink() async {
+    if (_copyInFlight) {
+      return;
+    }
+    _copyInFlight = true;
+    try {
+      await Clipboard.setData(ClipboardData(text: widget.link));
+      if (!mounted) {
+        return;
+      }
+      showToast(context, kInviteLinkCopiedMessage, type: ToastType.success);
+    } catch (_) {
+      // The error object is deliberately unread: neither it nor the link
+      // (a capability URL) may reach the toast or a log.
+      if (!mounted) {
+        return;
+      }
+      showToast(
+        context,
+        kInviteLinkCopyFailedMessage,
+        title: kErrorCouldNotCopyLink,
+        type: ToastType.error,
+      );
+    } finally {
+      _copyInFlight = false;
+    }
   }
 }
 

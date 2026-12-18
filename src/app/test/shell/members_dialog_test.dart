@@ -6,18 +6,24 @@
 /// renders the UI-SPEC empty state, the "Invite members" CTA publishes an
 /// invite for the scope, and a dormant member op renders its "Pending
 /// removal" badge plus the Super Admin's approve affordance, whose tap
-/// publishes the data-only approve command. Bounded-frame pumping throughout
-/// -- never a sleep.
+/// publishes the data-only approve command. The invite-copy tests (issue
+/// #30) gate the same entry point behind a stubbed clipboard channel: the
+/// success pill only exists once the write lands, a refused write toasts a
+/// retryable error, and none of it ever publishes a second invite.
+/// Bounded-frame pumping throughout -- never a sleep.
 library;
 
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart'
+    show MethodCall, PlatformException, SystemChannels;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:frontend_scaffold/components/bottom_drawer/bottom_drawer.dart';
 import 'package:frontend_scaffold/components/scaffold_pressable.dart';
+import 'package:frontend_scaffold/components/toast/toast_widget.dart';
 
 import 'package:flutter_app/cubits/members_cubit.dart';
 import 'package:flutter_app/cubits/session_cubit.dart';
@@ -46,6 +52,95 @@ void _pushInviteLink(SessionCubit session, String scopeId, String url) {
             ..url = url))
         .writeToBuffer(),
   );
+}
+
+/// Clipboard channel double: records every `Clipboard.setData` payload and
+/// routes each write through a test-held gate. An open gate holds the write
+/// pending (a slow platform channel), [succeed] completes it, [fail] rejects
+/// it, and [rearm] arms a fresh gate for a retried write.
+class _ClipboardFake {
+  _ClipboardFake(WidgetTester tester) {
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      _handle,
+    );
+    addTearDown(() {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      );
+    });
+  }
+
+  /// Answers only the clipboard method; every other platform message is a
+  /// no-op null so unrelated channel traffic passes through.
+  Future<Object?> _handle(MethodCall call) async {
+    if (call.method != 'Clipboard.setData') {
+      return null;
+    }
+    copiedTexts.add(
+      (call.arguments as Map<Object?, Object?>)['text'] as String?,
+    );
+    await _gate.future;
+    return null;
+  }
+
+  /// Every text handed to the clipboard, in write order.
+  final List<String?> copiedTexts = <String?>[];
+
+  Completer<void> _gate = Completer<void>();
+
+  /// Resolves the in-flight write successfully.
+  void succeed() => _gate.complete();
+
+  /// Rejects the in-flight write (the platform refuses the clipboard).
+  void fail() => _gate.completeError(
+    PlatformException(code: 'clipboard', message: 'clipboard write rejected'),
+  );
+
+  /// Arms a fresh gate so the next write settles independently.
+  void rearm() => _gate = Completer<void>();
+}
+
+/// The link every invite-copy test mints (asserted verbatim on the write).
+const String _kTestInviteLink = 'gcs://invite/space-1-token';
+
+/// Opens the invite view with a pushed link for `space-1`: the roster's
+/// Super Admin taps "Invite members", and the minted link is already pushed
+/// so the view renders immediately (no local optimism to wait for).
+Future<void> _openInviteViewWithLink(
+  WidgetTester tester,
+  _RecordingTransport transport,
+) async {
+  final MembersCubit members = MembersCubit();
+  addTearDown(members.close);
+  final SessionCubit session = SessionCubit();
+  addTearDown(session.close);
+  members.setMembers('space-1', <MemberRecord>[
+    MemberRecord()
+      ..address = '0xself'
+      ..role = Role.ROLE_SUPER_ADMIN,
+  ], '0xself');
+  _pushInviteLink(session, 'space-1', _kTestInviteLink);
+
+  await _openMembersDialog(
+    tester,
+    members: members,
+    transport: transport,
+    session: session,
+  );
+  await tester.tap(find.text('Invite members'));
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 300));
+}
+
+/// Pumps a resolved clipboard write to its toast: the mock-channel round
+/// trip settles across one pump boundary before the toast entry can build,
+/// so a single plain pump still shows nothing (verified by probe). Two
+/// bounded frames, never a sleep.
+Future<void> _settleWrite(WidgetTester tester) async {
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 100));
 }
 
 /// Pumps the host app with the injected [MembersCubit] provider ABOVE the
@@ -253,6 +348,159 @@ void main() {
 
     expect(session.pendingInviteLinkFor('space-1'), isNull);
   });
+
+  testWidgets(
+    'copy confirmation waits for the write and ignores a second tap (issue #30)',
+    (WidgetTester tester) async {
+      final _RecordingTransport transport = _RecordingTransport();
+      await _openInviteViewWithLink(tester, transport);
+      final _ClipboardFake clipboard = _ClipboardFake(tester);
+
+      await tester.tap(find.text(kCopyLinkLabel));
+      await tester.pump();
+
+      // Write still in flight: no confirmation may exist before it lands,
+      // and a second tap must not start a second write (one toast at most).
+      expect(find.byType(ToastWidget), findsNothing);
+      await tester.tap(find.text(kCopyLinkLabel));
+      await tester.pump();
+
+      clipboard.succeed();
+      await _settleWrite(tester);
+
+      expect(find.text(kInviteLinkCopiedMessage), findsOneWidget);
+      expect(clipboard.copiedTexts, <String>[_kTestInviteLink]);
+      // The copy path publishes nothing: the invite command from opening
+      // the view is still the only one.
+      expect(transport.commands, hasLength(1));
+    },
+  );
+
+  testWidgets('a landed copy writes the exact link and confirms once', (
+    WidgetTester tester,
+  ) async {
+    final _RecordingTransport transport = _RecordingTransport();
+    await _openInviteViewWithLink(tester, transport);
+    final _ClipboardFake clipboard = _ClipboardFake(tester);
+
+    await tester.tap(find.text(kCopyLinkLabel));
+    await tester.pump();
+    clipboard.succeed();
+    await _settleWrite(tester);
+
+    expect(find.text(kInviteLinkCopiedMessage), findsOneWidget);
+    expect(clipboard.copiedTexts, <String>[_kTestInviteLink]);
+    expect(transport.commands.single.hasInvite(), isTrue);
+  });
+
+  testWidgets(
+    'a refused write toasts a retryable error and never the link (issue #30)',
+    (WidgetTester tester) async {
+      final _RecordingTransport transport = _RecordingTransport();
+      await _openInviteViewWithLink(tester, transport);
+      final _ClipboardFake clipboard = _ClipboardFake(tester);
+
+      await tester.tap(find.text(kCopyLinkLabel));
+      await tester.pump();
+      clipboard.fail();
+      await _settleWrite(tester);
+
+      expect(find.text(kInviteLinkCopiedMessage), findsNothing);
+      expect(find.text(kErrorCouldNotCopyLink), findsOneWidget);
+      expect(find.text(kInviteLinkCopyFailedMessage), findsOneWidget);
+      // Neither the capability URL nor the platform error text may reach
+      // the toast; the body names the recovery action instead.
+      expect(
+        find.descendant(
+          of: find.byType(ToastWidget),
+          matching: find.text(_kTestInviteLink),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(ToastWidget),
+          matching: find.text('clipboard write rejected'),
+        ),
+        findsNothing,
+      );
+      // The view stays open with the link so Copy link can be tapped again.
+      expect(find.text(_kTestInviteLink), findsOneWidget);
+      expect(find.text(kCopyLinkLabel), findsOneWidget);
+      expect(transport.commands, hasLength(1));
+    },
+  );
+
+  testWidgets(
+    'retrying after a refusal re-copies the same link, publishes nothing',
+    (WidgetTester tester) async {
+      final _RecordingTransport transport = _RecordingTransport();
+      await _openInviteViewWithLink(tester, transport);
+      final _ClipboardFake clipboard = _ClipboardFake(tester);
+
+      await tester.tap(find.text(kCopyLinkLabel));
+      await tester.pump();
+      clipboard.fail();
+      await _settleWrite(tester);
+
+      clipboard.rearm();
+      await tester.tap(find.text(kCopyLinkLabel));
+      await tester.pump();
+      clipboard.succeed();
+      await _settleWrite(tester);
+
+      expect(find.text(kInviteLinkCopiedMessage), findsOneWidget);
+      expect(clipboard.copiedTexts, <String>[
+        _kTestInviteLink,
+        _kTestInviteLink,
+      ]);
+      expect(transport.commands, hasLength(1));
+    },
+  );
+
+  testWidgets(
+    'closing the invite view before the write lands shows no toast (success)',
+    (WidgetTester tester) async {
+      final _RecordingTransport transport = _RecordingTransport();
+      await _openInviteViewWithLink(tester, transport);
+      final _ClipboardFake clipboard = _ClipboardFake(tester);
+
+      await tester.tap(find.text(kCopyLinkLabel));
+      await tester.pump();
+      await tester.tap(find.text(kInviteViewDoneLabel));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      clipboard.succeed();
+      await _settleWrite(tester);
+
+      expect(find.byType(ToastWidget), findsNothing);
+      expect(tester.takeException(), isNull);
+      expect(transport.commands, hasLength(1));
+    },
+  );
+
+  testWidgets(
+    'closing the invite view before a refused write shows no toast and throws nothing',
+    (WidgetTester tester) async {
+      final _RecordingTransport transport = _RecordingTransport();
+      await _openInviteViewWithLink(tester, transport);
+      final _ClipboardFake clipboard = _ClipboardFake(tester);
+
+      await tester.tap(find.text(kCopyLinkLabel));
+      await tester.pump();
+      await tester.tap(find.text(kInviteViewDoneLabel));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      clipboard.fail();
+      await _settleWrite(tester);
+
+      expect(find.byType(ToastWidget), findsNothing);
+      expect(tester.takeException(), isNull);
+      expect(transport.commands, hasLength(1));
+    },
+  );
 
   testWidgets('pending row renders the Pending removal badge and approve', (
     WidgetTester tester,
