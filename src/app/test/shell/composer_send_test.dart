@@ -112,10 +112,13 @@ class _ComposerHarness {
   );
 
   /// Pumps the real [GCSChat] with every cubit injected (no FFI).
+  /// [hideDebugBanner] turns off the MaterialApp debug ribbon (capture group
+  /// only — the always-on tests keep the default banner).
   static Future<_ComposerHarness> pump(
     WidgetTester tester, {
     _RecordingTransport? transport,
     GlobalKey? boundaryKey,
+    bool hideDebugBanner = false,
   }) async {
     final RailCubit rail = RailCubit();
     final MessageFlowCubit flow = MessageFlowCubit();
@@ -145,10 +148,18 @@ class _ComposerHarness {
     // a home-level boundary would crop them out of the send-failed shot.
     await tester.pumpWidget(
       boundaryKey == null
-          ? MaterialApp(theme: GcsTheme.light, home: shell)
+          ? MaterialApp(
+              theme: GcsTheme.light,
+              debugShowCheckedModeBanner: !hideDebugBanner,
+              home: shell,
+            )
           : RepaintBoundary(
               key: boundaryKey,
-              child: MaterialApp(theme: GcsTheme.light, home: shell),
+              child: MaterialApp(
+                theme: GcsTheme.light,
+                debugShowCheckedModeBanner: !hideDebugBanner,
+                home: shell,
+              ),
             ),
     );
     return _ComposerHarness._(
@@ -548,6 +559,64 @@ void main() {
       });
 
       testWidgets(
+        'shot: mobile 390x844 draft focused, caret at end (blind-typing clip)',
+        (WidgetTester tester) async {
+          // Full height (no fake soft-keyboard inset): unlike the keyboard
+          // variant above, this frame keeps the whole seeded flow visible so
+          // the shot reads as one screen with the focused composer.
+          await _captureReadyShell(
+            tester,
+            physical: const Size(390, 844),
+            name: 'mobile-390x844-focused',
+            focusCaretAtEnd: true,
+          );
+          // The shot's contract: the field holds focus and the caret sits
+          // after the last character, so the one-line clip it shows is the
+          // state a user types a long draft in. enterText focuses the field
+          // and this SDK's TestTextInput.enterText pins the selection to
+          // text.length — assert all three rather than trust them.
+          expect(
+            tester.widget<TextField>(_composerField).focusNode!.hasFocus,
+            isTrue,
+            reason: 'draft field focused',
+          );
+          final TextEditingController controller = tester
+              .widget<TextField>(_composerField)
+              .controller!;
+          expect(
+            controller.selection.baseOffset,
+            _shotDraft.length,
+            reason: 'caret at the end of the draft',
+          );
+          expect(
+            tester.widget<TextField>(_composerField).maxLines,
+            1,
+            reason: 'composer field is single-line as wired by the shell',
+          );
+          // The tail must be on screen: the horizontal reveal scrolled to
+          // (almost) its max, leaving only the caret padding slack.
+          final ScrollPosition fieldScroll = tester
+              .state<ScrollableState>(
+                find
+                    .descendant(
+                      of: _composerField,
+                      matching: find.byType(Scrollable),
+                    )
+                    .first,
+              )
+              .position;
+          expect(
+            fieldScroll.pixels,
+            greaterThan(fieldScroll.maxScrollExtent - 24),
+            reason:
+                'single-line field scrolled to the caret (tail visible), '
+                'pixels=${fieldScroll.pixels}, '
+                'max=${fieldScroll.maxScrollExtent}',
+          );
+        },
+      );
+
+      testWidgets(
         'shot: desktop 1280x800 disabled (session not ready, hint shows)',
         (WidgetTester tester) async {
           tester.view.physicalSize = const Size(1280, 800);
@@ -558,12 +627,13 @@ void main() {
           final _ComposerHarness h = await _ComposerHarness.pump(
             tester,
             boundaryKey: boundaryKey,
+            hideDebugBanner: true,
           );
           _seedJoinedRooms(h.rail, _shotRooms);
           await tester.pump();
-          _seedShotFlow(h.flow);
           await tester.tap(find.text(_shotSelectedRoom));
           await _pumpUntil(tester, () => h.composer.state.activeRoom != null);
+          await _seedShotFlowAndSettle(tester, h.flow);
           await tester.pump(const Duration(milliseconds: 100));
           await _drainLayoutErrors(tester);
           await _captureWholeScreen(
@@ -586,11 +656,12 @@ void main() {
           tester,
           transport: _RecordingTransport()..accept = false,
           boundaryKey: boundaryKey,
+          hideDebugBanner: true,
         );
         _seedJoinedRooms(h.rail, _shotRooms);
         await tester.pump();
-        _seedShotFlow(h.flow);
         await h.selectRoomAndReady(tester, _shotSelectedRoom);
+        await _seedShotFlowAndSettle(tester, h.flow);
         await tester.enterText(_composerField, _shotDraft);
         await tester.tap(find.byIcon(Icons.send));
         await tester.pump();
@@ -636,20 +707,33 @@ const List<String> _shotRooms = <String>[
 const String _shotSelectedRoom = 'build-status';
 
 /// The typed composer draft. `_ComposerBar` wires `ScaffoldComposer` without
-/// `maxLines`, so the field is SINGLE-LINE (the atom takes `maxLines` but
-/// the shell never passes one): the draft renders as one horizontally
-/// scrolled row, not 3+ rows.
+/// `maxLines`, so the field is SINGLE-LINE — the atom accepts `maxLines`
+/// (scaffold_composer.dart:61, applied at :129 `widget.maxLines ?? 1`) but
+/// the shell never passes one, and the atom sets no `keyboardType`,
+/// `textInputAction` or newline/Shift+Enter handling. The draft therefore
+/// renders as one horizontally scrolled row, not 3+ rows: a long message is
+/// typed blind (reported as an issue-#31 finding; not changed here).
 const String _shotDraft =
     'Rolled the staging build to 4.1.2. Two failures in the room-session '
     'suite, both flaky on the slave lane. Re-running now and I will post the '
     'result here before the end of the day.';
 
+/// Newest seeded message (the long, wrapping one) — the wait-condition
+/// needle for [_seedShotFlowAndSettle].
+const String _shotFlowNewestText =
+    'smoke suite on staging-2: 40 passed, 2 flaky (leave-rejoin race, '
+    'cold-restart CRDT probe) — re-running both before we tag 4.1.2';
+
 /// Realistic room content for the captures: pushed through the same
-/// `MessageFlowCubit` mapping the shell tests use (proto snapshot -> variant
-/// axes via `buildChatFlowItemBubble`), with two different peer senders
-/// (full wallet addresses, truncated to the display short-form by the
-/// cubit's own rule) and one self message — one short line, one long line
-/// that wraps.
+/// `MessageFlowCubit` path the shell tests use (const self bubbles exactly
+/// like the 'pushed echo renders' test; peer bubbles via
+/// `buildChatFlowItemTextBubble` so role/state/sender mapping runs). Two
+/// different peer senders (full wallet addresses, truncated to the display
+/// short-form by the cubit's own rule) plus self messages; the LAST item is
+/// the long one, because the flow is a bottom-anchored reverse list — the
+/// newest item is the one guaranteed on screen in every shot, including the
+/// 360x640 keyboard-inset sliver. At 390px width the long text wraps to
+/// 2-3 lines (short messages stay single-line).
 void _seedShotFlow(MessageFlowCubit flow) {
   ChatMessageState peer(String id, String sender, String text) {
     return ChatMessageState()
@@ -665,7 +749,7 @@ void _seedShotFlow(MessageFlowCubit flow) {
       peer(
         'shot-m1',
         '0x71c39f8a2d4e6b0a9c8d7e6f5a4b3c2d1e0f4a5b',
-        'staging-2 is green on build 4.1.2-rc1',
+        'staging-2 is back up, 4.1.2-rc1 deployed',
       ),
     ),
   );
@@ -673,7 +757,7 @@ void _seedShotFlow(MessageFlowCubit flow) {
     const ChatFlowItemTextBubble(
       instanceId: 'shot-m2',
       role: 'user_self',
-      text: 'release notes draft is in the doc, review when you can',
+      text: 'nice — kicking off the smoke suite against it now',
     ),
   );
   flow.append(
@@ -681,12 +765,44 @@ void _seedShotFlow(MessageFlowCubit flow) {
       peer(
         'shot-m3',
         '0x9d2b64c1f7a3e850d6c4b2a1908f7e6d5c4b3a29',
-        'room-session suite run #2214 on staging-2: 40 passed, 2 failed — '
-            'both flaky (leave/rejoin race and the cold-restart CRDT probe). '
-            'Re-running the two jobs on the same commit now; if they stay green '
-            'I tag 4.1.2 and post the signed bundle here.',
+        'db migration 0087 applied clean, no lock contention this time',
       ),
     ),
+  );
+  flow.append(
+    const ChatFlowItemTextBubble(
+      instanceId: 'shot-m4',
+      role: 'user_self',
+      text:
+          'signed bundle is staged on the artifacts host, links in '
+          'release-notes',
+    ),
+  );
+  flow.append(
+    flow.buildChatFlowItemTextBubble(
+      peer(
+        'shot-m5',
+        '0x71c39f8a2d4e6b0a9c8d7e6f5a4b3c2d1e0f4a5b',
+        _shotFlowNewestText,
+      ),
+    ),
+  );
+}
+
+/// Seeds the shot flow and waits until the newest (long) message renders.
+/// MUST run after the room selection settles: the session's room-switch seam
+/// clears the flow on every active-room change
+/// (`session_cubit.dart:_onRailStateChanged`), so anything seeded before the
+/// selection is wiped and the pane renders empty — the bug this ordering
+/// fixes.
+Future<void> _seedShotFlowAndSettle(
+  WidgetTester tester,
+  MessageFlowCubit flow,
+) async {
+  _seedShotFlow(flow);
+  await _pumpUntil(
+    tester,
+    () => find.text(_shotFlowNewestText).evaluate().isNotEmpty,
   );
 }
 
@@ -763,6 +879,7 @@ Future<void> _captureReadyShell(
   required String name,
   double keyboardInset = 0,
   _RecordingTransport? transport,
+  bool focusCaretAtEnd = false,
 }) async {
   tester.view.physicalSize = physical;
   tester.view.devicePixelRatio = 1.0;
@@ -776,16 +893,27 @@ Future<void> _captureReadyShell(
     tester,
     transport: transport,
     boundaryKey: boundaryKey,
+    hideDebugBanner: true,
   );
   _seedJoinedRooms(h.rail, _shotRooms);
   await tester.pump();
-  _seedShotFlow(h.flow);
   await h.selectRoomAndReady(tester, _shotSelectedRoom);
+  await _seedShotFlowAndSettle(tester, h.flow);
   await tester.enterText(_composerField, _shotDraft);
   await tester.pump();
   // One more frame for the caret and the single-line field's horizontal
   // scroll offset (both settle in the frame after the edit, never a sleep).
   await tester.pump(const Duration(milliseconds: 100));
+  if (focusCaretAtEnd) {
+    // The single-line field's caret-into-view scroll is animated (100 ms).
+    // A first enterText from an EMPTY field leaves it at offset 0 in the
+    // test env (frame shows the head, caret off-screen); one value-identical
+    // repeat plus two frames reliably completes the reveal, so the capture
+    // shows the tail around the caret — what a user mid-draft sees.
+    await tester.enterText(_composerField, _shotDraft);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+  }
   await _drainLayoutErrors(tester);
   await _captureWholeScreen(
     tester,
