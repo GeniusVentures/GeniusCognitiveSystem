@@ -71,6 +71,17 @@ class _RecordingSessionCubit extends SessionCubit {
   }
 }
 
+/// [_RecordingSessionCubit] that ACCEPTS every command: the approve-tap
+/// tests assert the published command without walking the refusal toast's
+/// timer (a pending toast timer fails the fake-clock binding).
+class _AcceptingSessionCubit extends _RecordingSessionCubit {
+  @override
+  bool publishCommand(GcsCommand command) {
+    super.publishCommand(command);
+    return true;
+  }
+}
+
 /// Wait-condition template (never a sleep): pumps 16ms fake-clock frames
 /// until [condition] holds, bounded by [maxFrames] (cubit emits travel
 /// through an async broadcast controller before the widget rebuilds).
@@ -120,6 +131,41 @@ void _pushCatalog(RailCubit rail) {
     'gcs/chat/room-apac',
     'gcs/chat/room-solo-1',
   ]);
+}
+
+/// Pushes the viewer's Admin roster onto both fixture spaces (D-08): every
+/// space node renders its full affordance set -- members, delete, edit and
+/// new-room -- which is the width case the 280px rail must survive (#29).
+void _pushOwnerRosters(MembersCubit members) {
+  for (final String scopeId in <String>['space-emea', 'space-apac']) {
+    members.setMembers(scopeId, <MemberRecord>[
+      MemberRecord()
+        ..address = '0xme'
+        ..role = Role.ROLE_ADMIN,
+    ], '0xme');
+  }
+}
+
+/// Pushes one public space carrying a dormant deletion (D-07: pendingAction
+/// set, approvedBy empty) with one nested room, all joined.
+void _pushPendingDeletionCatalog(RailCubit rail) {
+  rail.setTree(
+    <SpaceRecord>[
+      SpaceRecord()
+        ..id = 'space-emea'
+        ..name = _kSpaceEmea
+        ..isPublic = true
+        ..pendingAction = PendingAction.PENDING_ACTION_DELETE
+        ..approvedBy = '',
+    ],
+    <RoomRecord>[
+      RoomRecord()
+        ..id = 'room-emea'
+        ..name = _kRoomEmea
+        ..parentSpaceId = 'space-emea',
+    ],
+  );
+  rail.setRooms(<String>['gcs/chat/room-emea']);
 }
 
 /// Pumps the rail at [width] and [textScaler] with the given cubits.
@@ -207,21 +253,31 @@ void _expectRailIconSize(WidgetTester tester, double expectedSize) {
   }
 }
 
-/// Asserts every rail pressable still clears the 48px minimum hit area
-/// (ScaffoldPressable's internal ScaffoldTouchTarget) -- the compact glyph
-/// shrink must never shrink the target. The fixture renders 16 pressables:
-/// the two header affordances, 6 row pressables and 8 node affordances.
-void _expectHitAreasAtLeast48(WidgetTester tester) {
-  final Finder pressables = find.descendant(
-    of: find.byType(RoomRail),
-    matching: find.byType(ScaffoldPressable),
-  );
-  expect(pressables, findsNWidgets(16));
+/// Every pressable in the rail subtree (header affordances, row pressables,
+/// node affordances).
+Finder _railPressables() => find.descendant(
+  of: find.byType(RoomRail),
+  matching: find.byType(ScaffoldPressable),
+);
+
+/// Asserts every pressable in [pressables] clears the 48px minimum hit area
+/// (ScaffoldPressable's internal ScaffoldTouchTarget).
+void _expectPressablesAtLeast48(WidgetTester tester, Finder pressables) {
   for (int i = 0; i < pressables.evaluate().length; i++) {
     final Size hitArea = tester.getSize(pressables.at(i));
     expect(hitArea.width, greaterThanOrEqualTo(48.0), reason: 'pressable #$i');
     expect(hitArea.height, greaterThanOrEqualTo(48.0), reason: 'pressable #$i');
   }
+}
+
+/// Asserts every rail pressable still clears the 48px minimum hit area
+/// (ScaffoldPressable's internal ScaffoldTouchTarget) -- the compact glyph
+/// shrink must never shrink the target. The fixture renders 16 pressables:
+/// the two header affordances, 6 row pressables and 8 node affordances.
+void _expectHitAreasAtLeast48(WidgetTester tester) {
+  final Finder pressables = _railPressables();
+  expect(pressables, findsNWidgets(16));
+  _expectPressablesAtLeast48(tester, pressables);
 }
 
 void main() {
@@ -527,5 +583,244 @@ void main() {
     _expectRailIconSize(tester, 24.0);
     _expectHitAreasAtLeast48(tester);
     debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('owner space node keeps its name with all four affordances', (
+    WidgetTester tester,
+  ) async {
+    // The real-app finding (#29): once the viewer's role admits all four
+    // space affordances (members + delete + edit + new-room), the name must
+    // keep a readable share of the row at every host width.
+    for (final double width in <double>[RoomRail.kWidth, 200]) {
+      final RailCubit rail = RailCubit();
+      final MembersCubit members = MembersCubit();
+      final _RecordingSessionCubit session = _RecordingSessionCubit();
+      addTearDown(members.close);
+      addTearDown(session.close);
+      addTearDown(rail.close);
+
+      await _pumpRail(
+        tester,
+        rail: rail,
+        members: members,
+        session: session,
+        width: width,
+      );
+      _pushOwnerRosters(members);
+      await tester.pump();
+
+      // Full owner affordance set on both space nodes (D-08), still
+      // hit-testable at their centers.
+      expect(find.byIcon(Icons.delete_outline), findsNWidgets(2));
+      expect(
+        find.byIcon(Icons.delete_outline).hitTestable(),
+        findsNWidgets(2),
+        reason: 'width $width',
+      );
+      expect(tester.takeException(), isNull, reason: 'width $width');
+
+      // The name is laid out with a real share of the row: at least 100px
+      // at the 280px rail contract, never zero at a 200px host.
+      final Size nameSize = tester.getSize(find.text(_kSpaceEmea));
+      expect(
+        nameSize.width,
+        width == RoomRail.kWidth ? greaterThanOrEqualTo(100.0) : greaterThan(0),
+        reason: 'width $width',
+      );
+    }
+  });
+
+  testWidgets('2.0x text keeps owner space rows overflow-free and named', (
+    WidgetTester tester,
+  ) async {
+    final RailCubit rail = RailCubit();
+    final MembersCubit members = MembersCubit();
+    final _RecordingSessionCubit session = _RecordingSessionCubit();
+    addTearDown(members.close);
+    addTearDown(session.close);
+    addTearDown(rail.close);
+
+    await _pumpRail(
+      tester,
+      rail: rail,
+      members: members,
+      session: session,
+      textScaler: TextScaler.linear(2.0),
+    );
+    _pushOwnerRosters(members);
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+    expect(tester.getSize(find.text(_kSpaceEmea)).width, greaterThan(0));
+    expect(
+      tester.getSize(find.text(_kSpaceEmea)).width,
+      greaterThanOrEqualTo(100.0),
+    );
+    _expectPressablesAtLeast48(tester, _railPressables());
+  });
+
+  testWidgets('owner space name and affordance labels stay reachable', (
+    WidgetTester tester,
+  ) async {
+    final RailCubit rail = RailCubit();
+    final MembersCubit members = MembersCubit();
+    final _RecordingSessionCubit session = _RecordingSessionCubit();
+    addTearDown(members.close);
+    addTearDown(session.close);
+    addTearDown(rail.close);
+
+    await _pumpRail(tester, rail: rail, members: members, session: session);
+    _pushOwnerRosters(members);
+    await tester.pump();
+
+    // The role-gated delete affordance keeps its accessible name (WCAG 4.1.2)
+    // and the name still announces exactly once beside the wider set.
+    final SemanticsHandle handle = tester.ensureSemantics();
+    expect(find.bySemanticsLabel('Delete $_kSpaceEmea'), findsOneWidget);
+    expect(
+      _labelSegmentCount(
+        tester.getSemantics(find.byType(RoomRail)),
+        _kSpaceEmea,
+      ),
+      1,
+    );
+    handle.dispose();
+
+    // Hover still reveals the full name through the tooltip.
+    final TestGesture mouse = await tester.createGesture(
+      kind: PointerDeviceKind.mouse,
+    );
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    await tester.pump();
+    await mouse.moveTo(tester.getCenter(find.text(_kSpaceEmea)));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text(_kSpaceEmea), findsNWidgets(2));
+  });
+
+  testWidgets('owner affordance taps never toggle the space; name taps do', (
+    WidgetTester tester,
+  ) async {
+    final RailCubit rail = RailCubit();
+    final MembersCubit members = MembersCubit();
+    final _RecordingSessionCubit session = _RecordingSessionCubit();
+    addTearDown(members.close);
+    addTearDown(session.close);
+    addTearDown(rail.close);
+
+    await _pumpRail(tester, rail: rail, members: members, session: session);
+    _pushOwnerRosters(members);
+    await tester.pump();
+
+    // Tapping the name row toggles the node: rooms hide, then return.
+    await tester.tap(find.text(_kSpaceEmea));
+    await tester.pump();
+    expect(find.text(_kRoomEmea), findsNothing);
+    await tester.tap(find.text(_kSpaceEmea));
+    await tester.pump();
+    expect(find.text(_kRoomEmea), findsOneWidget);
+
+    // Tapping an affordance opens its dialog and never toggles the node.
+    await tester.tap(find.byIcon(Icons.group_outlined).first);
+    await tester.pump();
+    expect(find.text('Members of $_kSpaceEmea'), findsOneWidget);
+    expect(find.text(_kRoomEmea), findsOneWidget);
+  });
+
+  testWidgets('super-admin pending-deletion space keeps its name and approve', (
+    WidgetTester tester,
+  ) async {
+    for (final double width in <double>[RoomRail.kWidth, 200]) {
+      final RailCubit rail = RailCubit();
+      final MembersCubit members = MembersCubit();
+      final _AcceptingSessionCubit session = _AcceptingSessionCubit();
+      addTearDown(members.close);
+      addTearDown(session.close);
+      addTearDown(rail.close);
+
+      await _pumpRail(
+        tester,
+        rail: rail,
+        members: members,
+        session: session,
+        width: width,
+      );
+      _pushPendingDeletionCatalog(rail);
+      members.setMembers('space-emea', <MemberRecord>[
+        MemberRecord()
+          ..address = '0xme'
+          ..role = Role.ROLE_SUPER_ADMIN,
+      ], '0xme');
+      await tester.pump();
+
+      // The node starts expanded: the nested room is listed.
+      expect(find.text(_kRoomEmea), findsOneWidget, reason: 'width $width');
+
+      // D-07 gating while a deletion is dormant: approve replaces delete, so
+      // the node shows members + approve + edit + new-room, plus the badge.
+      expect(find.byIcon(Icons.delete_outline), findsNothing);
+      expect(find.byIcon(Icons.check_circle_outline), findsOneWidget);
+      expect(find.text(kPendingDeletionLabel), findsOneWidget);
+      expect(tester.takeException(), isNull, reason: 'width $width');
+
+      final Size nameSize = tester.getSize(find.text(_kSpaceEmea));
+      expect(
+        nameSize.width,
+        width == RoomRail.kWidth ? greaterThanOrEqualTo(100.0) : greaterThan(0),
+        reason: 'width $width',
+      );
+
+      // The immediate approve affordance publishes and never toggles.
+      await tester.tap(find.byIcon(Icons.check_circle_outline));
+      await tester.pump();
+      expect(session.commands, hasLength(1));
+      expect(session.commands.single.approve.scopeId, 'space-emea');
+      expect(find.text(_kRoomEmea), findsOneWidget);
+
+      // The name row still toggles.
+      await tester.tap(find.text(_kSpaceEmea));
+      await tester.pump();
+      expect(find.text(_kRoomEmea), findsNothing);
+      // Re-expand: the loop's next width reuses this element tree, whose
+      // expansion map is view-local state.
+      await tester.tap(find.text(_kSpaceEmea));
+      await tester.pump();
+      expect(find.text(_kRoomEmea), findsOneWidget);
+    }
+  });
+
+  testWidgets('mobile 390px owner rows stay overflow-free and named', (
+    WidgetTester tester,
+  ) async {
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+
+    final RailCubit rail = RailCubit();
+    final MembersCubit members = MembersCubit();
+    final _RecordingSessionCubit session = _RecordingSessionCubit();
+    addTearDown(members.close);
+    addTearDown(session.close);
+    addTearDown(rail.close);
+
+    await _pumpRail(
+      tester,
+      rail: rail,
+      members: members,
+      session: session,
+      width: 390,
+      textScaler: TextScaler.linear(2.0),
+    );
+    _pushOwnerRosters(members);
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+    expect(tester.getSize(find.text(_kSpaceEmea)).width, greaterThan(0));
+    expect(
+      tester.getSize(find.text(_kSpaceEmea)).width,
+      greaterThanOrEqualTo(100.0),
+    );
+    _expectPressablesAtLeast48(tester, _railPressables());
   });
 }
