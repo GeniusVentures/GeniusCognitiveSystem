@@ -16,8 +16,8 @@
 /// View-local form state lives in a private [_DialogForm] ChangeNotifier
 /// rather than a single `State` because [ResponsiveDrawer.show] mounts the
 /// fields (`children`) and the action row (`footer`) as two separate
-/// subtrees -- one State cannot rebuild both. The form is disposed by the
-/// drawer's close callback, after both subtrees have unmounted.
+/// subtrees -- one State cannot rebuild both. The form is disposed by
+/// [DisposeOnUnmount], once the drawer content has unmounted.
 library;
 
 import 'package:flutter/material.dart';
@@ -37,6 +37,7 @@ import 'package:frontend_scaffold/theme/scaffold_theme.dart';
 import '../cubits/rail_cubit.dart';
 import '../cubits/session_cubit.dart';
 import '../generated/proto/gcs_chat.pb.dart';
+import 'dispose_on_unmount.dart';
 
 /// Which surface launched the dialog; selects the field set per the D-05
 /// mode table (UI-SPEC dialog modes).
@@ -107,9 +108,13 @@ Future<void> showSpaceRoomDialog({
     // type and a flipped Standalone-room selection. The hint and confirm
     // label (inside the form's subtrees) DO flip with the type selector.
     title: form.dialogTitle,
-    children: <Widget>[_DialogFields(form: form)],
+    children: <Widget>[
+      DisposeOnUnmount(
+        onDispose: form.dispose,
+        child: _DialogFields(form: form),
+      ),
+    ],
     footer: _DialogFooter(form: form),
-    onClose: form.dispose,
   );
 }
 
@@ -346,8 +351,8 @@ class _DialogForm extends ChangeNotifier {
     }
   }
 
-  /// Releases the name controller; runs from the drawer's close callback,
-  /// after both subtrees unmount and drop their listeners.
+  /// Releases the name controller; runs from [DisposeOnUnmount] after the
+  /// drawer content has unmounted and dropped its listeners.
   @override
   void dispose() {
     nameController.removeListener(_handleNameChanged);

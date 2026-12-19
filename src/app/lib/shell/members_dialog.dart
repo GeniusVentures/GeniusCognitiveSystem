@@ -41,6 +41,7 @@ import '../cubits/members_cubit.dart';
 import '../cubits/message_flow_cubit.dart' show truncateSender;
 import '../cubits/session_cubit.dart';
 import '../generated/proto/gcs_chat.pb.dart';
+import 'dispose_on_unmount.dart';
 import 'space_room_dialog.dart'
     show kConfirmButtonHeight, kPublishFailedMessage;
 
@@ -780,9 +781,13 @@ void _openRoleChange({
     ResponsiveDrawer.show<void>(
       context: context,
       title: kChangeRoleTitle,
-      children: <Widget>[_RoleFields(form: form)],
+      children: <Widget>[
+        DisposeOnUnmount(
+          onDispose: form.dispose,
+          child: _RoleFields(form: form),
+        ),
+      ],
       footer: _RoleFooter(form: form, transport: transport),
-      onClose: form.dispose,
     ),
   );
 }
@@ -1003,13 +1008,17 @@ Future<void> _showConfirm({
   return ResponsiveDrawer.show<void>(
     context: context,
     title: title,
-    children: <Widget>[_ConfirmBody(body: body)],
+    children: <Widget>[
+      DisposeOnUnmount(
+        onDispose: form.dispose,
+        child: _ConfirmBody(body: body),
+      ),
+    ],
     footer: _ConfirmFooter(
       form: form,
       transport: transport,
       confirmLabel: confirmLabel,
     ),
-    onClose: form.dispose,
   );
 }
 
