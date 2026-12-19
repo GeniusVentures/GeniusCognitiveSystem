@@ -24,6 +24,7 @@ import 'package:frontend_scaffold/theme/scaffold_colors.dart';
 import 'package:frontend_scaffold/theme/scaffold_dimens.dart';
 import 'package:frontend_scaffold/theme/scaffold_palette.dart';
 import 'package:frontend_scaffold/theme/scaffold_theme.dart';
+import 'package:frontend_scaffold/utils/breakpoints.dart';
 
 import '../cubits/members_cubit.dart';
 import '../cubits/rail_cubit.dart';
@@ -46,11 +47,29 @@ String roomDisplayName(String roomTopic) {
   return roomTopic.substring(lastSlash + 1);
 }
 
-/// Extent of a node's leading glyph (the space chevron and the room chat
-/// bubble both use the default 24px Material icon size). A node's metadata
-/// line indents one glyph + one space3 past the row's own leading padding so
-/// its badges align under the node name.
-const double _kNodeLeadingGlyph = 24.0;
+/// Rail glyph sizes (#29): compact (mobile) layouts shrink every rail icon
+/// to 18 so the glyphs stop dominating a phone row; all other layouts keep
+/// the Material default 24. Glyph size only -- the 40px affordance box and
+/// the 48px touch target are UI-SPEC contract and never scale with this.
+const double _kRailIconSizeCompact = 18.0;
+
+/// Full-layout rail glyph size (the Material default).
+const double _kRailIconSizeFull = 24.0;
+
+/// The rail's icon glyph size at the current layout (#29). "Compact" is the
+/// scaffold's own notion of mobile ([ScaffoldBreakpoints.getPlatform]), not
+/// a rail-local breakpoint.
+double _railIconSize(BuildContext context) =>
+    ScaffoldBreakpoints.getPlatform(context) == Platforms.mobile
+    ? _kRailIconSizeCompact
+    : _kRailIconSizeFull;
+
+/// Extent of a node's leading glyph at full size (the space chevron and the
+/// room chat bubble on non-compact layouts). A node's metadata line indents
+/// one glyph + one space3 past the row's own leading padding so its badges
+/// align under the node name; the indent is fixed spacing, so it keeps the
+/// full-glyph extent on compact layouts too.
+const double _kNodeLeadingGlyph = _kRailIconSizeFull;
 
 /// The left room rail of the GCS chat shell (D-21).
 ///
@@ -265,8 +284,12 @@ class _HeaderCreateButton extends StatelessWidget {
         child: SizedBox(
           width: size,
           height: size,
-          child: const Center(
-            child: Icon(Icons.add, color: ScaffoldColors.btnText),
+          child: Center(
+            child: Icon(
+              Icons.add,
+              color: ScaffoldColors.btnText,
+              size: _railIconSize(context),
+            ),
           ),
         ),
       ),
@@ -472,6 +495,7 @@ class _SpaceNode extends StatelessWidget {
                     child: Icon(
                       Icons.chevron_right,
                       color: context.palette.textSecondary,
+                      size: _railIconSize(context),
                     ),
                   ),
                   SizedBox(width: dimens.space3),
@@ -651,7 +675,11 @@ class _NodeIconAffordance extends StatelessWidget {
         width: size,
         height: size,
         child: Center(
-          child: Icon(icon, color: color ?? context.palette.textSecondary),
+          child: Icon(
+            icon,
+            color: color ?? context.palette.textSecondary,
+            size: _railIconSize(context),
+          ),
         ),
       ),
     );
@@ -810,7 +838,11 @@ class _TreeRoomRow extends StatelessWidget {
             ),
             child: Row(
               children: <Widget>[
-                Icon(Icons.chat_bubble_outline, color: foreground),
+                Icon(
+                  Icons.chat_bubble_outline,
+                  color: foreground,
+                  size: _railIconSize(context),
+                ),
                 SizedBox(width: dimens.space3),
                 Expanded(
                   child: _NodeNameText(

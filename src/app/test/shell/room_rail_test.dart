@@ -10,10 +10,16 @@
 /// (mouse) and long press (touch) reveal the full name through a Material
 /// tooltip for space, nested-room and standalone-room rows; and revealing a
 /// name never selects, opens a dialog or publishes a command.
+///
+/// Glyph-size contract (#29): every rail icon shrinks to 18px on the
+/// scaffold's compact (mobile) platform and stays 24px elsewhere, while
+/// every pressable keeps its 48px minimum hit area.
 library;
 
 import 'dart:ui' show PointerDeviceKind;
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -25,6 +31,7 @@ import 'package:flutter_app/cubits/session_cubit.dart';
 import 'package:flutter_app/generated/proto/gcs_chat.pb.dart';
 import 'package:flutter_app/shell/room_rail.dart';
 import 'package:flutter_app/theme/gcs_theme.dart';
+import 'package:frontend_scaffold/components/bottom_drawer/bottom_drawer.dart';
 import 'package:frontend_scaffold/components/bottom_drawer/responsive_drawer.dart';
 import 'package:frontend_scaffold/components/scaffold_pressable.dart';
 
@@ -183,6 +190,38 @@ void _expectAffordancesHittable() {
   expect(find.byIcon(Icons.edit_outlined).hitTestable(), findsNWidgets(2));
   expect(find.byIcon(Icons.add), findsNWidgets(3));
   expect(find.byIcon(Icons.add).hitTestable(), findsNWidgets(3));
+}
+
+/// Asserts every rail icon carries [expectedSize] (#29 glyph-size rule).
+/// The fixture renders 16 icons: header add + join, 2 chevrons, 4 members,
+/// 2 edit, 2 space new-room adds and 4 chat bubbles -- a different count
+/// means a new Icon skipped the rule.
+void _expectRailIconSize(WidgetTester tester, double expectedSize) {
+  final Finder iconFinder = find.descendant(
+    of: find.byType(RoomRail),
+    matching: find.byType(Icon),
+  );
+  expect(iconFinder, findsNWidgets(16));
+  for (final Icon icon in tester.widgetList<Icon>(iconFinder)) {
+    expect(icon.size, expectedSize, reason: 'glyph ${icon.icon}');
+  }
+}
+
+/// Asserts every rail pressable still clears the 48px minimum hit area
+/// (ScaffoldPressable's internal ScaffoldTouchTarget) -- the compact glyph
+/// shrink must never shrink the target. The fixture renders 16 pressables:
+/// the two header affordances, 6 row pressables and 8 node affordances.
+void _expectHitAreasAtLeast48(WidgetTester tester) {
+  final Finder pressables = find.descendant(
+    of: find.byType(RoomRail),
+    matching: find.byType(ScaffoldPressable),
+  );
+  expect(pressables, findsNWidgets(16));
+  for (int i = 0; i < pressables.evaluate().length; i++) {
+    final Size hitArea = tester.getSize(pressables.at(i));
+    expect(hitArea.width, greaterThanOrEqualTo(48.0), reason: 'pressable #$i');
+    expect(hitArea.height, greaterThanOrEqualTo(48.0), reason: 'pressable #$i');
+  }
 }
 
 void main() {
@@ -413,5 +452,71 @@ void main() {
     await tester.tap(find.text(_kRoomSolo2), warnIfMissed: false);
     await tester.pump();
     expect(rail.state.activeRoom, 'gcs/chat/room-emea');
+  });
+
+  testWidgets('compact platform shrinks glyphs to 18; hit areas stay 48px', (
+    WidgetTester tester,
+  ) async {
+    // 390x844 phone viewport. The binding runs kIsWeb false on the default
+    // android platform, so ScaffoldBreakpoints.getPlatform resolves mobile
+    // regardless of width.
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+
+    final RailCubit rail = RailCubit();
+    final MembersCubit members = MembersCubit();
+    final _RecordingSessionCubit session = _RecordingSessionCubit();
+    addTearDown(members.close);
+    addTearDown(session.close);
+    addTearDown(rail.close);
+
+    // Phone width at 2.0x text: the row must still lay out, no overflow.
+    await _pumpRail(
+      tester,
+      rail: rail,
+      members: members,
+      session: session,
+      width: 390,
+      textScaler: TextScaler.linear(2.0),
+    );
+    expect(tester.takeException(), isNull);
+
+    _expectRailIconSize(tester, 18.0);
+    _expectHitAreasAtLeast48(tester);
+
+    // Smaller glyphs changed no behavior: a header affordance still opens
+    // its dialog. Re-pumped at 1x text because the dialog's own footer does
+    // not fit a 390px sheet under 2.0x text (pre-existing, unrelated to
+    // glyph size).
+    await _pumpRail(tester, rail: rail, members: members, session: session);
+    await tester.tap(find.byIcon(Icons.person_add_outlined));
+    await tester.pump();
+    // ResponsiveDrawer.show never mounts its own type: at this width it
+    // opens the sheet form, whose content widget is a BottomDrawer.
+    expect(find.byType(BottomDrawer), findsOneWidget);
+  });
+
+  testWidgets('desktop platform keeps 24px glyphs and 48px hit areas', (
+    WidgetTester tester,
+  ) async {
+    // kIsWeb false -> getPlatform follows the host platform; the override
+    // forces the desktop arm without playing width games. Reset inside the
+    // body: this binding verifies foundation vars before tearDowns run.
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+
+    final RailCubit rail = RailCubit();
+    final MembersCubit members = MembersCubit();
+    final _RecordingSessionCubit session = _RecordingSessionCubit();
+    addTearDown(members.close);
+    addTearDown(session.close);
+    addTearDown(rail.close);
+
+    await _pumpRail(tester, rail: rail, members: members, session: session);
+
+    _expectRailIconSize(tester, 24.0);
+    _expectHitAreasAtLeast48(tester);
+    debugDefaultTargetPlatformOverride = null;
   });
 }
