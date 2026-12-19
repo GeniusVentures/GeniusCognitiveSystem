@@ -498,6 +498,42 @@ void main() {
     },
   );
 
+  testWidgets('send icon is 18px and sits ~2px right of the circle center', (
+    WidgetTester tester,
+  ) async {
+    final _ComposerHarness h = await _ComposerHarness.pump(tester);
+    _seedJoinedRooms(h.rail, <String>['smoke-test']);
+    await tester.pump();
+    await h.selectRoomAndReady(tester, 'smoke-test');
+
+    final Finder icon = find.byIcon(Icons.send);
+    expect(tester.widget<Icon>(icon).size, 18);
+
+    // Nearest SizedBox ancestor of the icon is the 40px circle surface
+    // (ScaffoldPressable's 48px target is a ConstrainedBox, and
+    // ScaffoldSurface adds no SizedBox). visitAncestorElements walks
+    // nearest-first, so .first is that circle.
+    final Finder circle = find
+        .ancestor(of: icon, matching: find.byType(SizedBox))
+        .first;
+    final Rect circleRect = tester.getRect(circle);
+    expect(
+      circleRect.width,
+      40,
+      reason: 'anchor is the circle, got $circleRect',
+    );
+    expect(
+      circleRect.height,
+      40,
+      reason: 'anchor is the circle, got $circleRect',
+    );
+
+    // Icons.send is left-weighted; the 4px left inset shifts the glyph
+    // center half that (2px) right of the circle center.
+    final double dx = tester.getCenter(icon).dx - tester.getCenter(circle).dx;
+    expect(dx, closeTo(2.0, 1.0), reason: 'dx=$dx');
+  });
+
   group(
     'composer screenshots',
     () {
