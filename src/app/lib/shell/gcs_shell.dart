@@ -212,6 +212,12 @@ class _ComposerBar extends StatelessWidget {
         return BlocBuilder<ComposerCubit, ComposerState>(
           builder: (BuildContext context, ComposerState composer) {
             final String? activeRoom = composer.activeRoom;
+            final String? activeRoomName = activeRoom == null
+                ? null
+                : (context.watch<RailCubit>().state.roomNameForTopic(
+                        activeRoom,
+                      ) ??
+                      roomDisplayName(activeRoom));
             return Padding(
               padding: EdgeInsets.fromLTRB(
                 dimens.space8,
@@ -225,9 +231,9 @@ class _ComposerBar extends StatelessWidget {
                 // to a healthy-but-not-ready session.
                 hintText: session.error != null
                     ? 'Session error: ${session.error}'
-                    : (activeRoom == null
+                    : (activeRoomName == null
                           ? 'Select a room to start messaging'
-                          : 'Message #${roomDisplayName(activeRoom)}'),
+                          : 'Message #$activeRoomName'),
                 disabled: !session.isReady,
                 onSubmit: (String value) {
                   final ComposerCubit cubit = context.read<ComposerCubit>();

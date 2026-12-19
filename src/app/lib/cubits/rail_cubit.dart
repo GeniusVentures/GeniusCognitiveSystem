@@ -115,6 +115,24 @@ class RailState {
   /// "empty catalog" during startup.
   final bool treeReceived;
 
+  /// The catalog display name of the room behind [topic], or null when the
+  /// catalog has no such room (not pushed yet, or a topic outside the tree).
+  String? roomNameForTopic(String topic) {
+    for (final RailRoom room in standaloneRooms) {
+      if (room.topic == topic) {
+        return room.name;
+      }
+    }
+    for (final RailSpace space in spaces) {
+      for (final RailRoom room in space.rooms) {
+        if (room.topic == topic) {
+          return room.name;
+        }
+      }
+    }
+    return null;
+  }
+
   /// Returns a copy of this state with the given fields replaced. Passing
   /// [clearActiveRoom] clears the selection (nullable-field copyWith idiom).
   RailState copyWith({
