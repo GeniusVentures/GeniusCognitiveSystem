@@ -256,6 +256,15 @@ void main() {
         ]) {
           expect(find.text(name), findsOneWidget, reason: name);
         }
+        // find.text matches a zero-width Text too: the real app showed no
+        // space name at all because the affordances left it 0px (#29).
+        for (final String space in <String>[_kSpaceEmea, _kSpaceApac]) {
+          expect(
+            tester.getSize(find.text(space)).width,
+            greaterThan(80.0),
+            reason: '$space at width $width',
+          );
+        }
         expect(tester.takeException(), isNull, reason: 'width $width');
         _expectAffordancesHittable();
       }

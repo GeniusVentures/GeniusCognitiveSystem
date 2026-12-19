@@ -468,12 +468,9 @@ class _SpaceNode extends StatelessWidget {
           // node announcing the name; a label here announced it twice (#29).
           onPressed: onToggle,
           child: Padding(
-            // End padding space2, not space6: the header's fixed content
-            // (chevron + the 48px affordance touch targets) is 182px wide,
-            // so symmetric space6 overflows a 200px host by 6px (#29).
             padding: EdgeInsetsDirectional.only(
               start: dimens.space6,
-              end: dimens.space2,
+              end: dimens.space6,
               top: dimens.space2,
               bottom: dimens.space2,
             ),
@@ -483,83 +480,96 @@ class _SpaceNode extends StatelessWidget {
               constraints: BoxConstraints(
                 minHeight: dimens.minTouchTarget - dimens.space2 * 2,
               ),
-              child: Row(
+              // Two lines: the name owns the full first line, the 48px
+              // affordances wrap beneath it. On the 280px rail chevron + four
+              // affordances left the name zero width (#29, real-app finding).
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
-                  AnimatedRotation(
-                    // Chevron spin, zero-duration under reduced motion.
-                    turns: expanded ? 0.25 : 0.0,
-                    duration: reducedMotion
-                        ? Duration.zero
-                        : ScaffoldMotionDurations.short,
-                    curve: ScaffoldMotionCurves.standard,
-                    child: Icon(
-                      Icons.chevron_right,
-                      color: context.palette.textSecondary,
-                      size: _railIconSize(context),
-                    ),
-                  ),
-                  SizedBox(width: dimens.space3),
-                  Flexible(
-                    child: _NodeNameText(
-                      name: space.name,
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        color: context.palette.textPrimary,
+                  Row(
+                    children: <Widget>[
+                      AnimatedRotation(
+                        // Chevron spin, zero-duration under reduced motion.
+                        turns: expanded ? 0.25 : 0.0,
+                        duration: reducedMotion
+                            ? Duration.zero
+                            : ScaffoldMotionDurations.short,
+                        curve: ScaffoldMotionCurves.standard,
+                        child: Icon(
+                          Icons.chevron_right,
+                          color: context.palette.textSecondary,
+                          size: _railIconSize(context),
+                        ),
                       ),
-                    ),
-                  ),
-                  const Spacer(),
-                  _NodeIconAffordance(
-                    icon: Icons.group_outlined,
-                    semanticLabel: 'View members of ${space.name}',
-                    onTap: () => _openMembersDialog(
-                      context: context,
-                      scopeId: space.id,
-                      scopeName: space.name,
-                      membersCanInvite: space.membersCanInvite,
-                    ),
-                  ),
-                  SizedBox(width: dimens.space2),
-                  if (canDelete) ...<Widget>[
-                    _NodeIconAffordance(
-                      icon: Icons.delete_outline,
-                      semanticLabel: 'Delete ${space.name}',
-                      color: context.palette.statusError,
-                      onTap: () => _openDeleteDialog(
-                        context: context,
-                        scopeId: space.id,
-                        scopeName: space.name,
+                      SizedBox(width: dimens.space3),
+                      Expanded(
+                        child: _NodeNameText(
+                          name: space.name,
+                          style: Theme.of(context).textTheme.bodyMedium
+                              ?.copyWith(color: context.palette.textPrimary),
+                        ),
                       ),
-                    ),
-                    SizedBox(width: dimens.space2),
-                  ],
-                  if (canApproveDeletion) ...<Widget>[
-                    _NodeIconAffordance(
-                      icon: Icons.check_circle_outline,
-                      semanticLabel: 'Approve deletion of ${space.name}',
-                      onTap: () =>
-                          _approveDeletion(context: context, scopeId: space.id),
-                    ),
-                    SizedBox(width: dimens.space2),
-                  ],
-                  _NodeIconAffordance(
-                    icon: Icons.edit_outlined,
-                    semanticLabel: 'Edit space ${space.name}',
-                    onTap: () => showSpaceRoomDialog(
-                      context: context,
-                      transport: context.read<SessionCubit>(),
-                      mode: SpaceRoomDialogMode.editSpace,
-                      space: space,
-                    ),
+                    ],
                   ),
-                  SizedBox(width: dimens.space2),
-                  _NodeIconAffordance(
-                    icon: Icons.add,
-                    semanticLabel: 'New room in ${space.name}',
-                    onTap: () => showSpaceRoomDialog(
-                      context: context,
-                      transport: context.read<SessionCubit>(),
-                      mode: SpaceRoomDialogMode.createRoomInSpace,
-                      parent: space,
+                  Padding(
+                    padding: EdgeInsetsDirectional.only(
+                      start: _kNodeLeadingGlyph + dimens.space3,
+                    ),
+                    child: Wrap(
+                      spacing: dimens.space2,
+                      runSpacing: dimens.space2,
+                      children: <Widget>[
+                        _NodeIconAffordance(
+                          icon: Icons.group_outlined,
+                          semanticLabel: 'View members of ${space.name}',
+                          onTap: () => _openMembersDialog(
+                            context: context,
+                            scopeId: space.id,
+                            scopeName: space.name,
+                            membersCanInvite: space.membersCanInvite,
+                          ),
+                        ),
+                        if (canDelete)
+                          _NodeIconAffordance(
+                            icon: Icons.delete_outline,
+                            semanticLabel: 'Delete ${space.name}',
+                            color: context.palette.statusError,
+                            onTap: () => _openDeleteDialog(
+                              context: context,
+                              scopeId: space.id,
+                              scopeName: space.name,
+                            ),
+                          ),
+                        if (canApproveDeletion)
+                          _NodeIconAffordance(
+                            icon: Icons.check_circle_outline,
+                            semanticLabel: 'Approve deletion of ${space.name}',
+                            onTap: () => _approveDeletion(
+                              context: context,
+                              scopeId: space.id,
+                            ),
+                          ),
+                        _NodeIconAffordance(
+                          icon: Icons.edit_outlined,
+                          semanticLabel: 'Edit space ${space.name}',
+                          onTap: () => showSpaceRoomDialog(
+                            context: context,
+                            transport: context.read<SessionCubit>(),
+                            mode: SpaceRoomDialogMode.editSpace,
+                            space: space,
+                          ),
+                        ),
+                        _NodeIconAffordance(
+                          icon: Icons.add,
+                          semanticLabel: 'New room in ${space.name}',
+                          onTap: () => showSpaceRoomDialog(
+                            context: context,
+                            transport: context.read<SessionCubit>(),
+                            mode: SpaceRoomDialogMode.createRoomInSpace,
+                            parent: space,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ],
