@@ -427,6 +427,27 @@ If validation passes, the new adapter or specialist version is:
 
 This makes retraining part of normal swarm operation rather than a separate offline process.
 
+### **19.14.5 Incremental redistillation and learning retention**
+
+The last promoted specialist is the starting point for a compatible update. Changing teachers alone does not require rebuilding it. Preserve the learned parameters and test the behavior they encode. Treat the state of a particular EGGROLL run separately.
+
+| Change | What carries forward | What happens next |
+| --- | --- | --- |
+| A worker resumes the same interrupted run | Exact checkpoint, optimizer state, generation, seeds and accepted work for the identical job | Verify the job manifest and restore the checkpoint. Deduplicate results by work identity. Reissue missing work. |
+| A teacher supplies new verified cases or rewards without editing weights | Current evolved parameters and compatible heads | Version the objective and shards, establish a fresh baseline and evaluate a new population. |
+| Targeted distillation changes the adapter, head or specialist weights | Candidate initialized from the promoted artifact, plus unchanged compatible components | Start a new run from the resulting candidate. Reset optimizer moments and population statistics by default. |
+| Backbone, tokenizer, layout or readout changes incompatibly | Authorized semantic records, regression cases and incumbent behavior as reference | Recompile the Distillation View. Validate any explicit parameter mapping or train a replacement. Keep the incumbent available for rollback. |
+
+**1. Preserve the incumbent.** Pin an immutable signed manifest for the base, evolved adapter or head, tokenizer, template, readout, calibration and SGFP4 configuration. Retain the training checkpoint when available, including any higher-precision master weights. Record the parent CID, objective, reward version, shard references, perturbation settings and evaluation baseline. A quantized deployment artifact alone cannot restore missing optimizer state.
+
+**2. Target verified gaps.** Use the [teacher matrix](distributed-swarm-thinking-context.md#16154-teacher-selection-matrix) to test weaknesses found in qualified learning events. Branch from the incumbent and update the smallest suitable component. Freeze unrelated parameters where possible. Mix new corrections with approved replay cases covering prior wins, rare failures, abstentions and domain rules. Use the incumbent as a teacher only for independently verified behavior. Keep tenant permissions, retention limits and split boundaries intact. For example, improve refund handling while replaying successful split payments and rejected duplicate charges.
+
+**3. Separate generations.** Bind each fitness packet to the run manifest, candidate CID, generation and perturbation identity. Check the target, data, objective, reward, evaluation settings and seed schedule before aggregation. Reject stale packets, including late beehive results. Historical scores support audits. Never apply old perturbation updates to changed weights. If exact resume is impossible, start a fresh run from the last verified compatible checkpoint.
+
+**4. Measure retention.** Compare the incumbent, redistilled candidate and refined candidate on the same held-out sets using their actual deployment formats. Set improvement targets and allowed regression limits per skill before training. Check calibration, out-of-distribution behavior and choice permutations for EJMs. Retest all affected specialists after a shared change. Reject critical regressions even when average accuracy rises.
+
+**5. Promote or roll back.** Enforce the device envelope of 500 MFLOPs and 1 GB total memory for one to three ELMs of 200–300 MB each, reserving about 100 MB for inference and KV cache. Measure the whole runtime. Vary allocation only for measured gains within the overall limits. Run comparisons sequentially when necessary. Use §19.14.4 for publication and canary deployment. On regression, restore the complete prior manifest, including routing references and calibration, and retire pending jobs for the rejected version.
+
 ---
 
 ## **19.15 Best Initial Retraining Targets**
