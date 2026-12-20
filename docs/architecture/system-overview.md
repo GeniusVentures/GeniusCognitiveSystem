@@ -23,6 +23,8 @@ The specialist layer uses **Expert Model (EM)** as the neutral umbrella term. Ex
 
 GQHSM-compatible hierarchical state machines may coordinate expert-stage lifecycle and processor dispatch through data-driven states, guards, events, and registered callbacks. The state machine owns orchestration semantics such as selection, fallback, verification, and escalation; it resolves the **required capability first**, then allows the processor registry to choose a compatible autoregressive, diffusion, encoder, multimodal, local, or distributed implementation. It does not own model-specific generation, selected-logit evaluation, diffusion loops, KV-cache internals, or tensor execution.
 
+GCS may dynamically compose GQHSM-CPP state machine definitions from registered capabilities. Once validated, these definitions may be stored, versioned, distributed and reused as Cognitive Assets across compatible devices, subject to existing governance, permissions, verification and resource constraints. Each device resolves capabilities against its local registry. Generated definitions may reference only authorized operations.
+
 EIS verification is normally sampled and asynchronous rather than a blocking step in the interactive inference path. The execution contract is selected before dispatch, while EIS validates execution integrity through claims, spot-checks, and reputation evidence outside semantic answer scoring.
 
 ---
