@@ -119,4 +119,15 @@ void main() {
     expect(find.byType(BottomDrawer), findsNothing);
     expect(transport.commands, isEmpty);
   });
+
+  testWidgets('drawer close icon stays legible on the light panel', (
+    WidgetTester tester,
+  ) async {
+    await _openJoinDialog(tester, transport: _RecordingTransport());
+
+    final Icon close = tester.widget<Icon>(find.byIcon(Icons.close));
+
+    expect(close.color, isNotNull);
+    expect(close.color!.computeLuminance(), lessThan(0.5));
+  });
 }
