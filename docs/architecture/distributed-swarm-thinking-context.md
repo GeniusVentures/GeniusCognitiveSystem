@@ -449,6 +449,65 @@ Promoted adapter/head/readout artifact
 
 The trace should preserve model/expert lineage, capability, source context/provenance, judgment family, dependency semantics, probabilities/outcomes, policy/privacy scope, and artifact versions required for deterministic replay. Multiple target experts may reference the same canonical record while retaining independent calibration and promotion histories.
 
+### 16.15.4 Teacher selection matrix
+
+Use this December 2026 shortlist to choose offline trials by capability. The first teacher is a starting choice. Rank teachers by what the deployed student learns on held-out tasks. No row claims a measured GCS win. A new teacher release triggers evaluation only.
+
+| Skill | First teacher | Compare with | Training task | Acceptance test |
+| --- | --- | --- | --- | --- |
+| Intent and meaning | Qwen4 | Olmo | Map paraphrases to a typed request. Preserve negation, dates and units. | Compare every slot with reviewed labels. Ask on ambiguous intent. |
+| Planner and memory governor | Qwen4 | V4.1 Flash | Choose core, expert or swarm and the smallest permitted evidence set. | Measure route accuracy and excess retrieval. Reject private context leaks. |
+| Primary draft | Qwen4 | Olmo | Write short answers from a fixed evidence packet. | Blind review for facts and omissions. Measure time to first token. |
+| Verifier | V4 Pro | V4.1 Flash | Label contradictions and missing evidence in deliberately flawed drafts. | Measure missed errors and false alarms separately against seeded defects. |
+| Synthesizer and arbiter | V4 Pro | Qwen4 | Merge conflicting drafts and record the source for each change. | Check that correct minority claims survive and unsupported claims disappear. |
+| Refiner and formatter | Ultra | Qwen4 | Rewrite into a strict schema while preserving amounts and names. | Parse JSON, validate schema and compare original facts field by field. |
+| Grounding and retrieval | Reranker | Qwen4 | Rank approved passages including stale and near-match distractors. | Compare recall at five with human choices. Exclude cross-tenant results. |
+| Numeric reasoning | V4 Pro | Qwen4 | Turn tax, discount and split-check questions into exact operations. | Verify integer cents, units and rounding with reference code. |
+| Symbolic math | V4 Pro | V4.1 Flash | Generate equations, transformations and domain constraints. | Check equivalence and excluded values with a symbolic solver. |
+| Tools and execution | V4.1 Flash | Qwen4 | Select a tool, fill arguments and decide when to retry. | Replay against mocks. Reject unintended writes and duplicate effects. |
+| Code and repository repair | Qwen4 | Cascade 3 | Fix C++ defects from failing tests and local source snippets. | Build and run hidden regression tests on unseen repositories. |
+| Workflow and policy | Ultra | Qwen4 | Select the next permitted step from a versioned business rule. | Compare with approved transitions. Escalate missing rules. |
+| Terminal and build diagnosis | Cascade 3 | V4.1 Flash | Turn CMake and compiler errors into one next action. | Replay from a clean build in a sandbox and verify the repair. |
+| New repository scaffolding | Cascade 3 | Qwen4 | Turn an interface spec into a small buildable project. | Build cleanly and pass hidden interface and behavior tests. |
+| GQHSM-CPP transitions | Qwen4 | Cascade 3 | Map events and guard conditions to a transition table. | Replay legal and illegal paths against a reference state machine. |
+| SQL and approved metrics | Qwen4 | XiYanSQL | Choose the approved business metric before generating a query. | Compare rows across multiple read-only fixtures. Reject wrong joins and tenant leaks. |
+| Ledger and reconciliation | V4 Pro | Qwen4 | Suggest journal entries for refunds, reversals and partial payments. | Check reviewed account mappings, balance, period locks and exact reconciliation. |
+| Restaurant POS | Ultra | Qwen4 | Handle modifiers, split checks, voids and approval requests. | Replay POS fixtures. Verify totals, permissions and a single payment effect. |
+| Invoice and receipt capture | PaddleOCR | Qwen3 VL | Extract line items, currency, tax and totals with source regions. | Compare fields to manually entered values and recompute totals. |
+| Voice orders | Parakeet | Whisper | Transcribe consented noisy speech with quantities and modifiers. | Measure item, quantity and negation errors against human transcripts. |
+| UI and accessibility | Qwen3 VL | Qwen4 | Identify controls from screenshots. Give Qwen4 the equivalent UI tree. | Compare selected control IDs and actions to recorded UI tests. |
+| Scientific reasoning | V4 Pro | V4.1 Flash | Derive predictions from supplied facts and identify missing inputs. | Use held-out problems, dimensional checks and expert-reviewed answers. |
+| Computational science | V4.1 Flash | V4 Pro | Generate a reproducible calculation from a short experiment brief. | Run in isolation and compare results to independent numerical references. |
+| Long-context selection | Qwen4 | V4 Pro | Select facts from long records and compress them into a short packet. | Test conflicting dates, source recall and student context cost. |
+
+#### Candidate checkpoints and license labels
+
+| Name | Publisher model card | License |
+| --- | --- | --- |
+| Qwen4 | [Qwen4 35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) | Apache 2.0 |
+| Cascade 3 | [Cascade 3 30B-A3B](https://huggingface.co/nvidia/Nemotron-Labs-Cascade-3-30B-A3B) | OpenMDW 1.1 |
+| V4.1 Flash | [DeepSeek V4.1 Flash 1214](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214) | MIT |
+| V4 Pro | [DeepSeek V4 Pro](https://huggingface.co/deepseek-ai/DeepSeek-V4-Pro) | MIT |
+| Ultra | [Nemotron 3 Ultra NVFP4](https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-NVFP4) | OpenMDW 1.1 |
+| Olmo | [Olmo 3.1 32B Instruct](https://huggingface.co/allenai/Olmo-3.1-32B-Instruct) | Apache 2.0 |
+| XiYanSQL | [XiYanSQL 7B 2502](https://huggingface.co/XGenerationLab/XiYanSQL-QwenCoder-7B-2502) | Apache 2.0 |
+| Reranker | [Qwen3 Reranker 8B](https://huggingface.co/Qwen/Qwen3-Reranker-8B) | Apache 2.0 |
+| PaddleOCR | [PaddleOCR VL 1.5](https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.5) | Apache 2.0 |
+| Qwen3 VL | [Qwen3 VL 32B Instruct](https://huggingface.co/Qwen/Qwen3-VL-32B-Instruct) | Apache 2.0 |
+| Parakeet | [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) | CC BY 4.0 |
+| Whisper | [Whisper large v3](https://huggingface.co/openai/whisper-large-v3) | Apache 2.0 |
+
+Keep [Kimi K3.1 Pro](https://huggingface.co/moonshotai/Kimi-K3.1-Pro) as a benchmark reference pending review of its [custom terms](https://huggingface.co/moonshotai/Kimi-K3.1-Pro/blob/main/LICENSE). Open weights alone do not establish rights to training data. Before generating examples, record the exact checkpoint revision, applicable license and hosted terms, approved input scope and permitted output use. Never send private examples to an unapproved teacher.
+
+#### Comparing teachers
+
+1. Split cases by project, tenant or task family before generation. Keep evaluation cases and answers out of training, replay and teacher prompts. Give each candidate the same permitted scenarios, evidence and tool budget.
+2. Match labels to the target. A reranker supplies relevance judgments. Speech and vision teachers can supply transcripts or fields for a text ELM. Compare the same downstream outcomes across input formats. Keep EJM decisions in the semantic form defined in §16.15.2.
+3. Check examples with executable tests, reviewed policies or independent labels. Resolve disagreements with evidence. Reject unresolved examples. Record the teacher, prompt, tools, source scope, verification result and cost per accepted example.
+4. Train separate copies of the same incumbent with equal training budgets and matched SGFP4 settings. Compare each with the unchanged incumbent before and after EGGROLL refinement. Track task success, critical errors, calibration where applicable, latency and peak memory per skill. Repeat close results across seeds. Keep the incumbent if the gain is uncertain.
+
+Apply the [incremental redistillation and retention rules](eggroll-swarm-retraining.md#19145-incremental-redistillation-and-learning-retention) before promotion.
+
 ## 16.16 Summary
 
 The distributed swarm thinking context architecture turns GeniusCognitiveSystem from a simple modular model into a collaborative reasoning system.
