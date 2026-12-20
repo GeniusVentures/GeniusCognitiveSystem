@@ -332,6 +332,14 @@ class _SendButton extends StatelessWidget {
   /// Creates the send button.
   const _SendButton({required this.disabled});
 
+  /// Icons.send glyph size; no icon-size step exists in [ScaffoldDimens], so
+  /// the 40px circle keeps its own smaller-than-default glyph.
+  static const double _sendIconSize = 18;
+
+  /// Left inset countering Icons.send's left-weighted mass (tip right), so
+  /// the glyph's visual centroid sits on the circle center.
+  static const double _sendIconMassOffset = 4;
+
   /// Mirrors the composer's disabled state (session not ready).
   final bool disabled;
 
@@ -370,8 +378,15 @@ class _SendButton extends StatelessWidget {
         child: SizedBox(
           width: size,
           height: size,
-          child: const Center(
-            child: Icon(Icons.send, color: ScaffoldColors.btnText),
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.only(left: _sendIconMassOffset),
+              child: const Icon(
+                Icons.send,
+                size: _sendIconSize,
+                color: ScaffoldColors.btnText,
+              ),
+            ),
           ),
         ),
       ),
