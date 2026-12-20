@@ -3,11 +3,15 @@
 /// The shell is a three-region layout: left [RoomRail] (D-21), center
 /// [ChatMessageFlow] bound to [MessageFlowCubit]'s pushed
 /// `List<ChatFlowItem>`, and a bottom composer row inside the center column
-/// (the composer never sits under the rail). Phase 1 uses a plain
-/// `Row` + `Expanded` center region; the rail is omitted below the design
-/// system's small breakpoint (see `_GCSChatState.build`). The shell
-/// synthesizes no message content (D-04): everything
-/// rendered arrives as pushed FFI events routed through the cubits below.
+/// (the composer never sits under the rail). Every non-mobile platform
+/// keeps the permanent side-by-side arrangement: a plain `Row` + `Expanded`
+/// center region. Mobile (the scaffold's own platform notion,
+/// [ScaffoldBreakpoints.getPlatform] -- still no hand-rolled responsive
+/// breakpoints) gives the chat pane the full width and moves the rail into
+/// a modal `Drawer` of [RoomRail.kWidth] opened from an app-bar menu
+/// button; picking a room closes the drawer again. The shell synthesizes no
+/// message content (D-04): everything rendered arrives as pushed FFI events
+/// routed through the cubits below.
 library;
 
 import 'dart:async' show Future, unawaited;
@@ -86,6 +90,10 @@ class GCSChat extends StatefulWidget {
 }
 
 class _GCSChatState extends State<GCSChat> {
+  /// Reaches the shell [Scaffold]: the mobile menu button opens the drawer
+  /// and the selection listener below closes it through this key.
+  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+
   late final SessionCubit _sessionCubit;
   late final RailCubit _railCubit;
   late final MembersCubit _membersCubit;
@@ -146,14 +154,12 @@ class _GCSChatState extends State<GCSChat> {
 
   @override
   Widget build(BuildContext context) {
-    // Below the design system's small breakpoint the fixed 280px rail would
-    // squeeze the center column under the composer's 48px send touch target
-    // (35px RenderFlex overflow at a 360px phone width). The UI-SPEC rail
-    // contract makes the rail desktop-only ("phone layout replaces the rail
-    // with a drawer" -- not yet built), so narrow widths omit it instead of
-    // breaking the composer.
-    final bool showRail =
-        MediaQuery.of(context).size.width > ScaffoldBreakpoints.small;
+    // The shell's ONE platform decision: mobile swaps the permanent rail
+    // for a drawer behind an app-bar menu button; every other layout keeps
+    // the Row below unchanged. Derived only here -- the rail and the
+    // composer never re-check the platform.
+    final bool isMobile =
+        ScaffoldBreakpoints.getPlatform(context) == Platforms.mobile;
     return MultiBlocProvider(
       providers: [
         BlocProvider<SessionCubit>.value(value: _sessionCubit),
@@ -162,34 +168,51 @@ class _GCSChatState extends State<GCSChat> {
         BlocProvider<MessageFlowCubit>.value(value: _messageFlowCubit),
         BlocProvider<ComposerCubit>.value(value: _composerCubit),
       ],
-      child: Scaffold(
-        body: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            if (showRail) ...<Widget>[
-              const SizedBox(width: RoomRail.kWidth, child: RoomRail()),
-              VerticalDivider(
-                width: 1,
-                thickness: 1,
-                color: context.palette.borderSubtle,
-              ),
-            ],
-            Expanded(
-              child: Column(
-                children: <Widget>[
-                  Expanded(
-                    child: BlocBuilder<MessageFlowCubit, List<ChatFlowItem>>(
-                      builder:
-                          (BuildContext context, List<ChatFlowItem> items) {
-                            return ChatMessageFlow(items: items);
-                          },
-                    ),
+      // Selecting a room from the drawer's rail closes the drawer so the
+      // chat pane is revealed. Re-picking the ALREADY-active room emits
+      // nothing (RailCubit ignores redundant selections), so that tap
+      // leaves the drawer open -- the scrim, back button and menu button
+      // all still close/reopen it.
+      child: BlocListener<RailCubit, RailState>(
+        listenWhen: (RailState before, RailState after) =>
+            before.activeRoom != after.activeRoom,
+        listener: (BuildContext context, RailState state) {
+          final ScaffoldState? scaffold = _scaffoldKey.currentState;
+          if (scaffold != null && scaffold.isDrawerOpen) {
+            scaffold.closeDrawer();
+          }
+        },
+        child: Scaffold(
+          key: _scaffoldKey,
+          appBar: isMobile
+              ? AppBar(
+                  automaticallyImplyLeading: false,
+                  // Tooltip doubles as the icon-only button's semantic label
+                  // (WCAG 4.1.2).
+                  leading: IconButton(
+                    tooltip: 'Rooms',
+                    icon: const Icon(Icons.menu),
+                    onPressed: () => _scaffoldKey.currentState?.openDrawer(),
                   ),
-                  const _ComposerBar(),
-                ],
-              ),
-            ),
-          ],
+                )
+              : null,
+          drawer: isMobile
+              ? const Drawer(width: RoomRail.kWidth, child: RoomRail())
+              : null,
+          body: isMobile
+              ? const _ChatPane()
+              : Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    const SizedBox(width: RoomRail.kWidth, child: RoomRail()),
+                    VerticalDivider(
+                      width: 1,
+                      thickness: 1,
+                      color: context.palette.borderSubtle,
+                    ),
+                    const Expanded(child: _ChatPane()),
+                  ],
+                ),
         ),
       ),
     );
@@ -204,6 +227,31 @@ class _GCSChatState extends State<GCSChat> {
   /// bubble still renders its error chrome in the flow, and failures that
   /// never mint a bubble (no open session, boundary rejects) keep their
   /// toast through the same send() path.
+}
+
+/// The chat pane filling the shell's center: the pushed message flow above
+/// the composer bar (the shell's center column, D-23). Identical in the
+/// desktop Row and under the mobile app bar -- only the chrome around it
+/// differs.
+class _ChatPane extends StatelessWidget {
+  /// Creates the chat pane.
+  const _ChatPane();
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: <Widget>[
+        Expanded(
+          child: BlocBuilder<MessageFlowCubit, List<ChatFlowItem>>(
+            builder: (BuildContext context, List<ChatFlowItem> items) {
+              return ChatMessageFlow(items: items);
+            },
+          ),
+        ),
+        const _ComposerBar(),
+      ],
+    );
+  }
 }
 
 /// The bottom composer row of the center column: the scaffold composer
@@ -224,6 +272,12 @@ class _ComposerBar extends StatelessWidget {
         return BlocBuilder<ComposerCubit, ComposerState>(
           builder: (BuildContext context, ComposerState composer) {
             final String? activeRoom = composer.activeRoom;
+            final String? activeRoomName = activeRoom == null
+                ? null
+                : (context.watch<RailCubit>().state.roomNameForTopic(
+                        activeRoom,
+                      ) ??
+                      roomDisplayName(activeRoom));
             return Padding(
               padding: EdgeInsets.fromLTRB(
                 dimens.space8,
@@ -237,9 +291,9 @@ class _ComposerBar extends StatelessWidget {
                 // to a healthy-but-not-ready session.
                 hintText: session.error != null
                     ? 'Session error: ${session.error}'
-                    : (activeRoom == null
+                    : (activeRoomName == null
                           ? 'Select a room to start messaging'
-                          : 'Message #${roomDisplayName(activeRoom)}'),
+                          : 'Message #$activeRoomName'),
                 disabled: !session.isReady,
                 onSubmit: (String value) {
                   final ComposerCubit cubit = context.read<ComposerCubit>();

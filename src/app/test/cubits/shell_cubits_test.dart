@@ -313,6 +313,32 @@ void main() {
     );
   });
 
+  group('RailState.roomNameForTopic', () {
+    const RailRoom standalone = RailRoom(id: 'r-solo', name: 'Solo Room');
+    const RailRoom nested = RailRoom(id: 'r-nested', name: 'Nested Room');
+    const RailState state = RailState(
+      standaloneRooms: <RailRoom>[standalone],
+      spaces: <RailSpace>[
+        RailSpace(
+          id: 's1',
+          name: 'Space',
+          isPublic: true,
+          autoJoinRooms: false,
+          rooms: <RailRoom>[nested],
+        ),
+      ],
+    );
+
+    test('resolves standalone and in-space rooms to their display name', () {
+      expect(state.roomNameForTopic('gcs/chat/r-solo'), 'Solo Room');
+      expect(state.roomNameForTopic('gcs/chat/r-nested'), 'Nested Room');
+    });
+
+    test('returns null for a topic the catalog does not hold', () {
+      expect(state.roomNameForTopic('gcs/chat/unknown'), isNull);
+    });
+  });
+
   group('MessageFlowCubit', () {
     test('append adds items and never mutates existing entries', () {
       final MessageFlowCubit cubit = MessageFlowCubit();

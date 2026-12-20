@@ -177,17 +177,22 @@ class _ComposerHarness {
   final ComposerCubit composer;
   final _RecordingTransport transport;
 
-  /// Selects [room] in the rail and flips the session ready, waiting for both
-  /// projections (composer active room, enabled text field). Taps the rail row
-  /// when the rail is present; drives [RailCubit.selectRoom] directly at
-  /// narrow widths, where the shell omits the rail (no room row to tap).
-  Future<void> selectRoomAndReady(WidgetTester tester, String room) async {
+  /// Taps [room]'s rail row when the rail is on screen; drives
+  /// [RailCubit.selectRoom] directly when it is not (mobile layout keeps the
+  /// rail inside a closed drawer).
+  Future<void> selectRoom(WidgetTester tester, String room) async {
     if (find.text(room).evaluate().isNotEmpty) {
       await tester.tap(find.text(room));
     } else {
       rail.selectRoom('gcs/chat/$room');
       await tester.pump();
     }
+  }
+
+  /// Selects [room] in the rail and flips the session ready, waiting for both
+  /// projections (composer active room, enabled text field), via [selectRoom].
+  Future<void> selectRoomAndReady(WidgetTester tester, String room) async {
+    await selectRoom(tester, room);
     await _pumpUntil(
       tester,
       () => composer.state.activeRoom == 'gcs/chat/$room',
@@ -290,7 +295,7 @@ void main() {
     await tester.pump();
     expect(h.transport.commands, hasLength(1));
 
-    await tester.tap(find.text('room-b'));
+    await h.selectRoom(tester, 'room-b');
     await _pumpUntil(
       tester,
       () => h.composer.state.activeRoom == 'gcs/chat/room-b',
@@ -370,7 +375,7 @@ void main() {
       final _ComposerHarness h = await _ComposerHarness.pump(tester);
       _seedJoinedRooms(h.rail, <String>['smoke-test']);
       await tester.pump();
-      await tester.tap(find.text('smoke-test'));
+      await h.selectRoom(tester, 'smoke-test');
       await _pumpUntil(tester, () => h.composer.state.activeRoom != null);
       // Session NOT ready.
 

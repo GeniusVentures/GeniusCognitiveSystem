@@ -24,6 +24,7 @@ import 'package:frontend_scaffold/theme/scaffold_colors.dart';
 import 'package:frontend_scaffold/theme/scaffold_dimens.dart';
 import 'package:frontend_scaffold/theme/scaffold_palette.dart';
 import 'package:frontend_scaffold/theme/scaffold_theme.dart';
+import 'package:frontend_scaffold/utils/breakpoints.dart';
 
 import '../cubits/members_cubit.dart';
 import '../cubits/rail_cubit.dart';
@@ -46,11 +47,29 @@ String roomDisplayName(String roomTopic) {
   return roomTopic.substring(lastSlash + 1);
 }
 
-/// Extent of a node's leading glyph (the space chevron and the room chat
-/// bubble both use the default 24px Material icon size). A node's metadata
-/// line indents one glyph + one space3 past the row's own leading padding so
-/// its badges align under the node name.
-const double _kNodeLeadingGlyph = 24.0;
+/// Rail glyph sizes (#29): compact (mobile) layouts shrink every rail icon
+/// to 18 so the glyphs stop dominating a phone row; all other layouts keep
+/// the Material default 24. Glyph size only -- the 40px affordance box and
+/// the 48px touch target are UI-SPEC contract and never scale with this.
+const double _kRailIconSizeCompact = 18.0;
+
+/// Full-layout rail glyph size (the Material default).
+const double _kRailIconSizeFull = 24.0;
+
+/// The rail's icon glyph size at the current layout (#29). "Compact" is the
+/// scaffold's own notion of mobile ([ScaffoldBreakpoints.getPlatform]), not
+/// a rail-local breakpoint.
+double _railIconSize(BuildContext context) =>
+    ScaffoldBreakpoints.getPlatform(context) == Platforms.mobile
+    ? _kRailIconSizeCompact
+    : _kRailIconSizeFull;
+
+/// Extent of a node's leading glyph at full size (the space chevron and the
+/// room chat bubble on non-compact layouts). A node's metadata line indents
+/// one glyph + one space3 past the row's own leading padding so its badges
+/// align under the node name; the indent is fixed spacing, so it keeps the
+/// full-glyph extent on compact layouts too.
+const double _kNodeLeadingGlyph = _kRailIconSizeFull;
 
 /// The left room rail of the GCS chat shell (D-21).
 ///
@@ -265,8 +284,12 @@ class _HeaderCreateButton extends StatelessWidget {
         child: SizedBox(
           width: size,
           height: size,
-          child: const Center(
-            child: Icon(Icons.add, color: ScaffoldColors.btnText),
+          child: Center(
+            child: Icon(
+              Icons.add,
+              color: ScaffoldColors.btnText,
+              size: _railIconSize(context),
+            ),
           ),
         ),
       ),
@@ -441,12 +464,15 @@ class _SpaceNode extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
         ScaffoldPressable(
-          semanticLabel: space.name,
+          // No semanticLabel: the name Text below is the single semantics
+          // node announcing the name; a label here announced it twice (#29).
           onPressed: onToggle,
           child: Padding(
-            padding: EdgeInsets.symmetric(
-              horizontal: dimens.space6,
-              vertical: dimens.space2,
+            padding: EdgeInsetsDirectional.only(
+              start: dimens.space6,
+              end: dimens.space6,
+              top: dimens.space2,
+              bottom: dimens.space2,
             ),
             child: ConstrainedBox(
               // UI-SPEC rail contract: 40px row content + space2*2 vertical
@@ -454,83 +480,96 @@ class _SpaceNode extends StatelessWidget {
               constraints: BoxConstraints(
                 minHeight: dimens.minTouchTarget - dimens.space2 * 2,
               ),
-              child: Row(
+              // Two lines: the name owns the full first line, the 48px
+              // affordances wrap beneath it. On the 280px rail chevron + four
+              // affordances left the name zero width (#29, real-app finding).
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
-                  AnimatedRotation(
-                    // Chevron spin, zero-duration under reduced motion.
-                    turns: expanded ? 0.25 : 0.0,
-                    duration: reducedMotion
-                        ? Duration.zero
-                        : ScaffoldMotionDurations.short,
-                    curve: ScaffoldMotionCurves.standard,
-                    child: Icon(
-                      Icons.chevron_right,
-                      color: context.palette.textSecondary,
-                    ),
-                  ),
-                  SizedBox(width: dimens.space3),
-                  Flexible(
-                    child: Text(
-                      space.name,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        color: context.palette.textPrimary,
+                  Row(
+                    children: <Widget>[
+                      AnimatedRotation(
+                        // Chevron spin, zero-duration under reduced motion.
+                        turns: expanded ? 0.25 : 0.0,
+                        duration: reducedMotion
+                            ? Duration.zero
+                            : ScaffoldMotionDurations.short,
+                        curve: ScaffoldMotionCurves.standard,
+                        child: Icon(
+                          Icons.chevron_right,
+                          color: context.palette.textSecondary,
+                          size: _railIconSize(context),
+                        ),
                       ),
-                    ),
-                  ),
-                  const Spacer(),
-                  _NodeIconAffordance(
-                    icon: Icons.group_outlined,
-                    semanticLabel: 'View members of ${space.name}',
-                    onTap: () => _openMembersDialog(
-                      context: context,
-                      scopeId: space.id,
-                      scopeName: space.name,
-                      membersCanInvite: space.membersCanInvite,
-                    ),
-                  ),
-                  SizedBox(width: dimens.space2),
-                  if (canDelete) ...<Widget>[
-                    _NodeIconAffordance(
-                      icon: Icons.delete_outline,
-                      semanticLabel: 'Delete ${space.name}',
-                      color: context.palette.statusError,
-                      onTap: () => _openDeleteDialog(
-                        context: context,
-                        scopeId: space.id,
-                        scopeName: space.name,
+                      SizedBox(width: dimens.space3),
+                      Expanded(
+                        child: _NodeNameText(
+                          name: space.name,
+                          style: Theme.of(context).textTheme.bodyMedium
+                              ?.copyWith(color: context.palette.textPrimary),
+                        ),
                       ),
-                    ),
-                    SizedBox(width: dimens.space2),
-                  ],
-                  if (canApproveDeletion) ...<Widget>[
-                    _NodeIconAffordance(
-                      icon: Icons.check_circle_outline,
-                      semanticLabel: 'Approve deletion of ${space.name}',
-                      onTap: () =>
-                          _approveDeletion(context: context, scopeId: space.id),
-                    ),
-                    SizedBox(width: dimens.space2),
-                  ],
-                  _NodeIconAffordance(
-                    icon: Icons.edit_outlined,
-                    semanticLabel: 'Edit space ${space.name}',
-                    onTap: () => showSpaceRoomDialog(
-                      context: context,
-                      transport: context.read<SessionCubit>(),
-                      mode: SpaceRoomDialogMode.editSpace,
-                      space: space,
-                    ),
+                    ],
                   ),
-                  SizedBox(width: dimens.space2),
-                  _NodeIconAffordance(
-                    icon: Icons.add,
-                    semanticLabel: 'New room in ${space.name}',
-                    onTap: () => showSpaceRoomDialog(
-                      context: context,
-                      transport: context.read<SessionCubit>(),
-                      mode: SpaceRoomDialogMode.createRoomInSpace,
-                      parent: space,
+                  Padding(
+                    padding: EdgeInsetsDirectional.only(
+                      start: _kNodeLeadingGlyph + dimens.space3,
+                    ),
+                    child: Wrap(
+                      spacing: dimens.space2,
+                      runSpacing: dimens.space2,
+                      children: <Widget>[
+                        _NodeIconAffordance(
+                          icon: Icons.group_outlined,
+                          semanticLabel: 'View members of ${space.name}',
+                          onTap: () => _openMembersDialog(
+                            context: context,
+                            scopeId: space.id,
+                            scopeName: space.name,
+                            membersCanInvite: space.membersCanInvite,
+                          ),
+                        ),
+                        if (canDelete)
+                          _NodeIconAffordance(
+                            icon: Icons.delete_outline,
+                            semanticLabel: 'Delete ${space.name}',
+                            color: context.palette.statusError,
+                            onTap: () => _openDeleteDialog(
+                              context: context,
+                              scopeId: space.id,
+                              scopeName: space.name,
+                            ),
+                          ),
+                        if (canApproveDeletion)
+                          _NodeIconAffordance(
+                            icon: Icons.check_circle_outline,
+                            semanticLabel: 'Approve deletion of ${space.name}',
+                            onTap: () => _approveDeletion(
+                              context: context,
+                              scopeId: space.id,
+                            ),
+                          ),
+                        _NodeIconAffordance(
+                          icon: Icons.edit_outlined,
+                          semanticLabel: 'Edit space ${space.name}',
+                          onTap: () => showSpaceRoomDialog(
+                            context: context,
+                            transport: context.read<SessionCubit>(),
+                            mode: SpaceRoomDialogMode.editSpace,
+                            space: space,
+                          ),
+                        ),
+                        _NodeIconAffordance(
+                          icon: Icons.add,
+                          semanticLabel: 'New room in ${space.name}',
+                          onTap: () => showSpaceRoomDialog(
+                            context: context,
+                            transport: context.read<SessionCubit>(),
+                            mode: SpaceRoomDialogMode.createRoomInSpace,
+                            parent: space,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ],
@@ -646,7 +685,11 @@ class _NodeIconAffordance extends StatelessWidget {
         width: size,
         height: size,
         child: Center(
-          child: Icon(icon, color: color ?? context.palette.textSecondary),
+          child: Icon(
+            icon,
+            color: color ?? context.palette.textSecondary,
+            size: _railIconSize(context),
+          ),
         ),
       ),
     );
@@ -688,6 +731,33 @@ class _NodeMetadataLine extends StatelessWidget {
         runSpacing: dimens.space2,
         children: badges,
       ),
+    );
+  }
+}
+
+/// Node name with the issue #29 reveal: the rail ellipsizes long names, so
+/// two names sharing a visible prefix look identical. A Material tooltip
+/// shows the full name on hover (pointer) and long press (touch) without
+/// adding a custom gesture or widening the row.
+///
+/// excludeFromSemantics keeps the tooltip bubble out of the semantics tree:
+/// the [Text] below stays the single node announcing the full name.
+class _NodeNameText extends StatelessWidget {
+  /// Creates the row name, truncated in the row and revealed via tooltip.
+  const _NodeNameText({required this.name, required this.style});
+
+  /// The full node name.
+  final String name;
+
+  /// Row text style (space and room rows differ in color).
+  final TextStyle? style;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: name,
+      excludeFromSemantics: true,
+      child: Text(name, overflow: TextOverflow.ellipsis, style: style),
     );
   }
 }
@@ -778,12 +848,15 @@ class _TreeRoomRow extends StatelessWidget {
             ),
             child: Row(
               children: <Widget>[
-                Icon(Icons.chat_bubble_outline, color: foreground),
+                Icon(
+                  Icons.chat_bubble_outline,
+                  color: foreground,
+                  size: _railIconSize(context),
+                ),
                 SizedBox(width: dimens.space3),
                 Expanded(
-                  child: Text(
-                    room.name,
-                    overflow: TextOverflow.ellipsis,
+                  child: _NodeNameText(
+                    name: room.name,
                     style: Theme.of(
                       context,
                     ).textTheme.bodyMedium?.copyWith(color: foreground),

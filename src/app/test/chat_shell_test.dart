@@ -16,6 +16,15 @@
 /// test's own zone have their delivery microtasks flushed by
 /// `tester.pump`. Async propagation uses the wait-condition template
 /// (`_pumpUntil` bounded frame pumping), never sleeps.
+///
+/// Layout contract: mobile (the scaffold's platform notion, exercised via
+/// the default android test target at a 390x844 viewport) renders the chat
+/// pane full-width with the rail in a drawer behind an app-bar menu button;
+/// every other platform keeps the permanent 280px rail beside the pane.
+/// Tests asserting mounted-rail behavior pin
+/// `TargetPlatformVariant.only(TargetPlatform.macOS)` -- the default android
+/// test target runs the drawer layout, where the rail is unmounted until
+/// the drawer opens.
 library;
 
 import 'package:flutter/material.dart';
@@ -96,175 +105,183 @@ void _seedJoinedRooms(RailCubit rail, List<String> roomNames) {
 }
 
 void main() {
-  testWidgets('shell renders rail + flow + composer', (
-    WidgetTester tester,
-  ) async {
-    final RailCubit rail = RailCubit();
-    final MessageFlowCubit flow = MessageFlowCubit();
-    final _ReadyableSessionCubit session = _ReadyableSessionCubit(
-      railCubit: rail,
-      messageFlowCubit: flow,
-    );
-    final _RecordingTransport transport = _RecordingTransport();
-    final ComposerCubit composer = ComposerCubit(
-      transport: transport,
-      railCubit: rail,
-    );
-    addTearDown(composer.close);
-    addTearDown(session.close);
-    addTearDown(flow.close);
-    addTearDown(rail.close);
+  testWidgets(
+    'shell renders rail + flow + composer',
+    (WidgetTester tester) async {
+      final RailCubit rail = RailCubit();
+      final MessageFlowCubit flow = MessageFlowCubit();
+      final _ReadyableSessionCubit session = _ReadyableSessionCubit(
+        railCubit: rail,
+        messageFlowCubit: flow,
+      );
+      final _RecordingTransport transport = _RecordingTransport();
+      final ComposerCubit composer = ComposerCubit(
+        transport: transport,
+        railCubit: rail,
+      );
+      addTearDown(composer.close);
+      addTearDown(session.close);
+      addTearDown(flow.close);
+      addTearDown(rail.close);
 
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: GcsTheme.light,
-        home: GCSChat(
-          sessionCubit: session,
-          railCubit: rail,
-          messageFlowCubit: flow,
-          composerCubit: composer,
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: GcsTheme.light,
+          home: GCSChat(
+            sessionCubit: session,
+            railCubit: rail,
+            messageFlowCubit: flow,
+            composerCubit: composer,
+          ),
         ),
-      ),
-    );
+      );
 
-    expect(find.byType(RoomRail), findsOneWidget);
-    expect(find.byType(ChatMessageFlow), findsOneWidget);
-    expect(find.byType(GCSChat), findsOneWidget);
-    // Pre-tree rail renders the toolbar + loading skeleton, not a hardcoded
-    // room list (treeReceived flag, D-02).
-    expect(find.text('Spaces'), findsOneWidget);
-    expect(
-      tester.widget<ScaffoldStateView>(find.byType(ScaffoldStateView)).state,
-      'loading',
-    );
-  });
+      expect(find.byType(RoomRail), findsOneWidget);
+      expect(find.byType(ChatMessageFlow), findsOneWidget);
+      expect(find.byType(GCSChat), findsOneWidget);
+      // Pre-tree rail renders the toolbar + loading skeleton, not a hardcoded
+      // room list (treeReceived flag, D-02).
+      expect(find.text('Spaces'), findsOneWidget);
+      expect(
+        tester.widget<ScaffoldStateView>(find.byType(ScaffoldStateView)).state,
+        'loading',
+      );
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
 
-  testWidgets('pushed tree + room list render rail rows (D-02/D-21)', (
-    WidgetTester tester,
-  ) async {
-    final RailCubit rail = RailCubit();
-    final MessageFlowCubit flow = MessageFlowCubit();
-    final _ReadyableSessionCubit session = _ReadyableSessionCubit(
-      railCubit: rail,
-      messageFlowCubit: flow,
-    );
-    final ComposerCubit composer = ComposerCubit(
-      transport: _RecordingTransport(),
-      railCubit: rail,
-    );
-    addTearDown(composer.close);
-    addTearDown(session.close);
-    addTearDown(flow.close);
-    addTearDown(rail.close);
+  testWidgets(
+    'pushed tree + room list render rail rows (D-02/D-21)',
+    (WidgetTester tester) async {
+      final RailCubit rail = RailCubit();
+      final MessageFlowCubit flow = MessageFlowCubit();
+      final _ReadyableSessionCubit session = _ReadyableSessionCubit(
+        railCubit: rail,
+        messageFlowCubit: flow,
+      );
+      final ComposerCubit composer = ComposerCubit(
+        transport: _RecordingTransport(),
+        railCubit: rail,
+      );
+      addTearDown(composer.close);
+      addTearDown(session.close);
+      addTearDown(flow.close);
+      addTearDown(rail.close);
 
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: GcsTheme.light,
-        home: GCSChat(
-          sessionCubit: session,
-          railCubit: rail,
-          messageFlowCubit: flow,
-          composerCubit: composer,
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: GcsTheme.light,
+          home: GCSChat(
+            sessionCubit: session,
+            railCubit: rail,
+            messageFlowCubit: flow,
+            composerCubit: composer,
+          ),
         ),
-      ),
-    );
+      );
 
-    _seedJoinedRooms(rail, <String>['smoke-test', 'smoke-test-2']);
-    await tester.pump();
+      _seedJoinedRooms(rail, <String>['smoke-test', 'smoke-test-2']);
+      await tester.pump();
 
-    expect(find.text('smoke-test'), findsOneWidget);
-    expect(find.text('smoke-test-2'), findsOneWidget);
-  });
+      expect(find.text('smoke-test'), findsOneWidget);
+      expect(find.text('smoke-test-2'), findsOneWidget);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
 
-  testWidgets('rail selection projects onto the composer active room', (
-    WidgetTester tester,
-  ) async {
-    final RailCubit rail = RailCubit();
-    final MessageFlowCubit flow = MessageFlowCubit();
-    final _ReadyableSessionCubit session = _ReadyableSessionCubit(
-      railCubit: rail,
-      messageFlowCubit: flow,
-    );
-    final _RecordingTransport transport = _RecordingTransport();
-    final ComposerCubit composer = ComposerCubit(
-      transport: transport,
-      railCubit: rail,
-    );
-    addTearDown(composer.close);
-    addTearDown(session.close);
-    addTearDown(flow.close);
-    addTearDown(rail.close);
+  testWidgets(
+    'rail selection projects onto the composer active room',
+    (WidgetTester tester) async {
+      final RailCubit rail = RailCubit();
+      final MessageFlowCubit flow = MessageFlowCubit();
+      final _ReadyableSessionCubit session = _ReadyableSessionCubit(
+        railCubit: rail,
+        messageFlowCubit: flow,
+      );
+      final _RecordingTransport transport = _RecordingTransport();
+      final ComposerCubit composer = ComposerCubit(
+        transport: transport,
+        railCubit: rail,
+      );
+      addTearDown(composer.close);
+      addTearDown(session.close);
+      addTearDown(flow.close);
+      addTearDown(rail.close);
 
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: GcsTheme.light,
-        home: GCSChat(
-          sessionCubit: session,
-          railCubit: rail,
-          messageFlowCubit: flow,
-          composerCubit: composer,
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: GcsTheme.light,
+          home: GCSChat(
+            sessionCubit: session,
+            railCubit: rail,
+            messageFlowCubit: flow,
+            composerCubit: composer,
+          ),
         ),
-      ),
-    );
+      );
 
-    _seedJoinedRooms(rail, <String>['smoke-test', 'smoke-test-2']);
-    await tester.pump();
+      _seedJoinedRooms(rail, <String>['smoke-test', 'smoke-test-2']);
+      await tester.pump();
 
-    expect(find.text('Select a room to start messaging'), findsOneWidget);
-    await tester.tap(find.text('smoke-test-2'));
-    await _pumpUntil(tester, () => composer.state.activeRoom != null);
+      expect(find.text('Select a room to start messaging'), findsOneWidget);
+      await tester.tap(find.text('smoke-test-2'));
+      await _pumpUntil(tester, () => composer.state.activeRoom != null);
 
-    expect(rail.state.activeRoom, 'gcs/chat/smoke-test-2');
-    expect(composer.state.activeRoom, 'gcs/chat/smoke-test-2');
-    await _pumpUntil(
-      tester,
-      () => find.text('Message #smoke-test-2').evaluate().isNotEmpty,
-    );
-    expect(find.text('Message #smoke-test-2'), findsOneWidget);
-  });
+      expect(rail.state.activeRoom, 'gcs/chat/smoke-test-2');
+      expect(composer.state.activeRoom, 'gcs/chat/smoke-test-2');
+      await _pumpUntil(
+        tester,
+        () => find.text('Message #smoke-test-2').evaluate().isNotEmpty,
+      );
+      expect(find.text('Message #smoke-test-2'), findsOneWidget);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
 
-  testWidgets('composer is disabled until the session readiness flag', (
-    WidgetTester tester,
-  ) async {
-    final RailCubit rail = RailCubit();
-    final MessageFlowCubit flow = MessageFlowCubit();
-    final _ReadyableSessionCubit session = _ReadyableSessionCubit(
-      railCubit: rail,
-      messageFlowCubit: flow,
-    );
-    final ComposerCubit composer = ComposerCubit(
-      transport: _RecordingTransport(),
-      railCubit: rail,
-    );
-    addTearDown(composer.close);
-    addTearDown(session.close);
-    addTearDown(flow.close);
-    addTearDown(rail.close);
+  testWidgets(
+    'composer is disabled until the session readiness flag',
+    (WidgetTester tester) async {
+      final RailCubit rail = RailCubit();
+      final MessageFlowCubit flow = MessageFlowCubit();
+      final _ReadyableSessionCubit session = _ReadyableSessionCubit(
+        railCubit: rail,
+        messageFlowCubit: flow,
+      );
+      final ComposerCubit composer = ComposerCubit(
+        transport: _RecordingTransport(),
+        railCubit: rail,
+      );
+      addTearDown(composer.close);
+      addTearDown(session.close);
+      addTearDown(flow.close);
+      addTearDown(rail.close);
 
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: GcsTheme.light,
-        home: GCSChat(
-          sessionCubit: session,
-          railCubit: rail,
-          messageFlowCubit: flow,
-          composerCubit: composer,
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: GcsTheme.light,
+          home: GCSChat(
+            sessionCubit: session,
+            railCubit: rail,
+            messageFlowCubit: flow,
+            composerCubit: composer,
+          ),
         ),
-      ),
-    );
+      );
 
-    _seedJoinedRooms(rail, <String>['smoke-test']);
-    await tester.pump();
-    await tester.tap(find.text('smoke-test'));
-    await tester.pump();
+      _seedJoinedRooms(rail, <String>['smoke-test']);
+      await tester.pump();
+      await tester.tap(find.text('smoke-test'));
+      await tester.pump();
 
-    TextField textField() => tester.widget<TextField>(find.byType(TextField));
-    expect(textField().enabled, isFalse, reason: 'not ready -> disabled');
+      TextField textField() => tester.widget<TextField>(find.byType(TextField));
+      expect(textField().enabled, isFalse, reason: 'not ready -> disabled');
 
-    session.setReady(true);
-    await _pumpUntil(tester, () => textField().enabled == true);
-    expect(textField().enabled, isTrue);
-  });
+      session.setReady(true);
+      await _pumpUntil(tester, () => textField().enabled == true);
+      expect(textField().enabled, isTrue);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
 
   testWidgets('appended flow items render in the center pane', (
     WidgetTester tester,
@@ -344,8 +361,18 @@ void main() {
 
     _seedJoinedRooms(rail, <String>['smoke-test', 'smoke-test-2']);
     await tester.pump();
+    // Selection runs through the mobile drawer flow. This test stays on
+    // the default android target on purpose: the send button's
+    // field-focus -> TextInputAction.send path below is touch-platform
+    // behavior (on desktop the button's own Focus node takes primary
+    // focus on tap).
+    await tester.tap(find.byIcon(Icons.menu));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(find.text('smoke-test-2'));
     await _pumpUntil(tester, () => composer.state.activeRoom != null);
+    // Let the selection-triggered drawer close settle before typing.
+    await _pumpUntil(tester, () => find.byType(RoomRail).evaluate().isEmpty);
     session.setReady(true);
     await _pumpUntil(
       tester,
@@ -372,122 +399,125 @@ void main() {
     expect(transport.commands.single.sendText.text, 'hello from the shell');
   });
 
-  testWidgets('rail shows the loading skeleton until the first SpaceTree push', (
-    WidgetTester tester,
-  ) async {
-    final RailCubit rail = RailCubit();
-    final MessageFlowCubit flow = MessageFlowCubit();
-    final _ReadyableSessionCubit session = _ReadyableSessionCubit(
-      railCubit: rail,
-      messageFlowCubit: flow,
-    );
-    final ComposerCubit composer = ComposerCubit(
-      transport: _RecordingTransport(),
-      railCubit: rail,
-    );
-    addTearDown(composer.close);
-    addTearDown(session.close);
-    addTearDown(flow.close);
-    addTearDown(rail.close);
+  testWidgets(
+    'rail shows the loading skeleton until the first SpaceTree push',
+    (WidgetTester tester) async {
+      final RailCubit rail = RailCubit();
+      final MessageFlowCubit flow = MessageFlowCubit();
+      final _ReadyableSessionCubit session = _ReadyableSessionCubit(
+        railCubit: rail,
+        messageFlowCubit: flow,
+      );
+      final ComposerCubit composer = ComposerCubit(
+        transport: _RecordingTransport(),
+        railCubit: rail,
+      );
+      addTearDown(composer.close);
+      addTearDown(session.close);
+      addTearDown(flow.close);
+      addTearDown(rail.close);
 
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: GcsTheme.light,
-        home: GCSChat(
-          sessionCubit: session,
-          railCubit: rail,
-          messageFlowCubit: flow,
-          composerCubit: composer,
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: GcsTheme.light,
+          home: GCSChat(
+            sessionCubit: session,
+            railCubit: rail,
+            messageFlowCubit: flow,
+            composerCubit: composer,
+          ),
         ),
-      ),
-    );
+      );
 
-    // Fresh rail (treeReceived false): skeleton, never the empty state.
-    expect(find.byType(ScaffoldStateView), findsOneWidget);
-    expect(
-      tester.widget<ScaffoldStateView>(find.byType(ScaffoldStateView)).state,
-      'loading',
-    );
-    // The toolbar (and its create affordance) stays visible while loading.
-    expect(find.text('Spaces'), findsOneWidget);
-    expect(find.bySemanticsLabel('Create space or room'), findsOneWidget);
-  });
+      // Fresh rail (treeReceived false): skeleton, never the empty state.
+      expect(find.byType(ScaffoldStateView), findsOneWidget);
+      expect(
+        tester.widget<ScaffoldStateView>(find.byType(ScaffoldStateView)).state,
+        'loading',
+      );
+      // The toolbar (and its create affordance) stays visible while loading.
+      expect(find.text('Spaces'), findsOneWidget);
+      expect(find.bySemanticsLabel('Create space or room'), findsOneWidget);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
 
-  testWidgets('empty catalog shows the no-spaces empty state with CTA', (
-    WidgetTester tester,
-  ) async {
-    final RailCubit rail = RailCubit();
-    final MessageFlowCubit flow = MessageFlowCubit();
-    final _ReadyableSessionCubit session = _ReadyableSessionCubit(
-      railCubit: rail,
-      messageFlowCubit: flow,
-    );
-    final ComposerCubit composer = ComposerCubit(
-      transport: _RecordingTransport(),
-      railCubit: rail,
-    );
-    addTearDown(composer.close);
-    addTearDown(session.close);
-    addTearDown(flow.close);
-    addTearDown(rail.close);
+  testWidgets(
+    'empty catalog shows the no-spaces empty state with CTA',
+    (WidgetTester tester) async {
+      final RailCubit rail = RailCubit();
+      final MessageFlowCubit flow = MessageFlowCubit();
+      final _ReadyableSessionCubit session = _ReadyableSessionCubit(
+        railCubit: rail,
+        messageFlowCubit: flow,
+      );
+      final ComposerCubit composer = ComposerCubit(
+        transport: _RecordingTransport(),
+        railCubit: rail,
+      );
+      addTearDown(composer.close);
+      addTearDown(session.close);
+      addTearDown(flow.close);
+      addTearDown(rail.close);
 
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: GcsTheme.light,
-        home: GCSChat(
-          sessionCubit: session,
-          railCubit: rail,
-          messageFlowCubit: flow,
-          composerCubit: composer,
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: GcsTheme.light,
+          home: GCSChat(
+            sessionCubit: session,
+            railCubit: rail,
+            messageFlowCubit: flow,
+            composerCubit: composer,
+          ),
         ),
-      ),
-    );
+      );
 
-    rail.setTree(<SpaceRecord>[], <RoomRecord>[]);
-    await tester.pump();
+      rail.setTree(<SpaceRecord>[], <RoomRecord>[]);
+      await tester.pump();
 
-    expect(find.text('No spaces yet'), findsOneWidget);
-    expect(
-      find.text(
-        'Spaces organize your rooms. Create your first space to get started.',
-      ),
-      findsOneWidget,
-    );
-    expect(find.text('Create space'), findsOneWidget);
-  });
-
-  testWidgets('private space renders the Private badge, public space none', (
-    WidgetTester tester,
-  ) async {
-    final RailCubit rail = RailCubit();
-    final MessageFlowCubit flow = MessageFlowCubit();
-    final _ReadyableSessionCubit session = _ReadyableSessionCubit(
-      railCubit: rail,
-      messageFlowCubit: flow,
-    );
-    final ComposerCubit composer = ComposerCubit(
-      transport: _RecordingTransport(),
-      railCubit: rail,
-    );
-    addTearDown(composer.close);
-    addTearDown(session.close);
-    addTearDown(flow.close);
-    addTearDown(rail.close);
-
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: GcsTheme.light,
-        home: GCSChat(
-          sessionCubit: session,
-          railCubit: rail,
-          messageFlowCubit: flow,
-          composerCubit: composer,
+      expect(find.text('No spaces yet'), findsOneWidget);
+      expect(
+        find.text(
+          'Spaces organize your rooms. Create your first space to get started.',
         ),
-      ),
-    );
+        findsOneWidget,
+      );
+      expect(find.text('Create space'), findsOneWidget);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
 
-    rail.setTree(
-      <SpaceRecord>[
+  testWidgets(
+    'private space renders the Private badge, public space none',
+    (WidgetTester tester) async {
+      final RailCubit rail = RailCubit();
+      final MessageFlowCubit flow = MessageFlowCubit();
+      final _ReadyableSessionCubit session = _ReadyableSessionCubit(
+        railCubit: rail,
+        messageFlowCubit: flow,
+      );
+      final ComposerCubit composer = ComposerCubit(
+        transport: _RecordingTransport(),
+        railCubit: rail,
+      );
+      addTearDown(composer.close);
+      addTearDown(session.close);
+      addTearDown(flow.close);
+      addTearDown(rail.close);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: GcsTheme.light,
+          home: GCSChat(
+            sessionCubit: session,
+            railCubit: rail,
+            messageFlowCubit: flow,
+            composerCubit: composer,
+          ),
+        ),
+      );
+
+      rail.setTree(<SpaceRecord>[
         SpaceRecord()
           ..id = 'space-priv'
           ..name = 'ops'
@@ -496,90 +526,92 @@ void main() {
           ..id = 'space-pub'
           ..name = 'eng'
           ..isPublic = true,
-      ],
-      <RoomRecord>[],
-    );
-    await tester.pump();
+      ], <RoomRecord>[]);
+      await tester.pump();
 
-    expect(find.text('ops'), findsOneWidget);
-    expect(find.text('eng'), findsOneWidget);
-    // Exactly one badge: the private space only (privacy is signaled by
-    // exception).
-    expect(find.text('Private'), findsOneWidget);
-  });
+      expect(find.text('ops'), findsOneWidget);
+      expect(find.text('eng'), findsOneWidget);
+      // Exactly one badge: the private space only (privacy is signaled by
+      // exception).
+      expect(find.text('Private'), findsOneWidget);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
 
-  testWidgets('nested and standalone rooms render under their sections', (
-    WidgetTester tester,
-  ) async {
-    final RailCubit rail = RailCubit();
-    final MessageFlowCubit flow = MessageFlowCubit();
-    final _ReadyableSessionCubit session = _ReadyableSessionCubit(
-      railCubit: rail,
-      messageFlowCubit: flow,
-    );
-    final ComposerCubit composer = ComposerCubit(
-      transport: _RecordingTransport(),
-      railCubit: rail,
-    );
-    addTearDown(composer.close);
-    addTearDown(session.close);
-    addTearDown(flow.close);
-    addTearDown(rail.close);
+  testWidgets(
+    'nested and standalone rooms render under their sections',
+    (WidgetTester tester) async {
+      final RailCubit rail = RailCubit();
+      final MessageFlowCubit flow = MessageFlowCubit();
+      final _ReadyableSessionCubit session = _ReadyableSessionCubit(
+        railCubit: rail,
+        messageFlowCubit: flow,
+      );
+      final ComposerCubit composer = ComposerCubit(
+        transport: _RecordingTransport(),
+        railCubit: rail,
+      );
+      addTearDown(composer.close);
+      addTearDown(session.close);
+      addTearDown(flow.close);
+      addTearDown(rail.close);
 
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: GcsTheme.light,
-        home: GCSChat(
-          sessionCubit: session,
-          railCubit: rail,
-          messageFlowCubit: flow,
-          composerCubit: composer,
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: GcsTheme.light,
+          home: GCSChat(
+            sessionCubit: session,
+            railCubit: rail,
+            messageFlowCubit: flow,
+            composerCubit: composer,
+          ),
         ),
-      ),
-    );
+      );
 
-    rail.setTree(
-      <SpaceRecord>[
-        SpaceRecord()
-          ..id = 'space-1'
-          ..name = 'ops',
-      ],
-      <RoomRecord>[
-        RoomRecord()
-          ..id = 'room-1'
-          ..name = 'general'
-          ..parentSpaceId = 'space-1',
-        RoomRecord()
-          ..id = 'room-2'
-          ..name = 'lounge',
-      ],
-    );
-    await tester.pump();
+      rail.setTree(
+        <SpaceRecord>[
+          SpaceRecord()
+            ..id = 'space-1'
+            ..name = 'ops',
+        ],
+        <RoomRecord>[
+          RoomRecord()
+            ..id = 'room-1'
+            ..name = 'general'
+            ..parentSpaceId = 'space-1',
+          RoomRecord()
+            ..id = 'room-2'
+            ..name = 'lounge',
+        ],
+      );
+      await tester.pump();
 
-    // Nested room under the (default-expanded) space; standalone room under
-    // the Rooms section header.
-    expect(find.text('general'), findsOneWidget);
-    expect(find.text('lounge'), findsOneWidget);
-    expect(find.text('Rooms'), findsOneWidget);
+      // Nested room under the (default-expanded) space; standalone room under
+      // the Rooms section header.
+      expect(find.text('general'), findsOneWidget);
+      expect(find.text('lounge'), findsOneWidget);
+      expect(find.text('Rooms'), findsOneWidget);
 
-    // No standalone rooms -> the Rooms section hides entirely.
-    rail.setTree(
-      <SpaceRecord>[
-        SpaceRecord()
-          ..id = 'space-1'
-          ..name = 'ops',
-      ],
-      <RoomRecord>[
-        RoomRecord()
-          ..id = 'room-1'
-          ..name = 'general'
-          ..parentSpaceId = 'space-1',
-      ],
-    );
-    await tester.pump();
-    expect(find.text('Rooms'), findsNothing);
-    expect(find.text('general'), findsOneWidget);
-  });
+      // No standalone rooms -> the Rooms section hides entirely.
+      rail.setTree(
+        <SpaceRecord>[
+          SpaceRecord()
+            ..id = 'space-1'
+            ..name = 'ops',
+        ],
+        <RoomRecord>[
+          RoomRecord()
+            ..id = 'room-1'
+            ..name = 'general'
+            ..parentSpaceId = 'space-1',
+        ],
+      );
+      await tester.pump();
+      expect(find.text('Rooms'), findsNothing);
+      expect(find.text('general'), findsOneWidget);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
 
   testWidgets(
     'unjoined room rows are disabled until the RoomList joins them (D-04)',
@@ -647,13 +679,70 @@ void main() {
       await _pumpUntil(tester, () => rail.state.activeRoom != null);
       expect(rail.state.activeRoom, 'gcs/chat/room-1');
     },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
   );
 
-  testWidgets('rail exposes Join/Members affordances and a MembersCubit', (
+  testWidgets(
+    'rail exposes Join/Members affordances and a MembersCubit',
+    (WidgetTester tester) async {
+      final RailCubit rail = RailCubit();
+      final MembersCubit members = MembersCubit();
+      final MessageFlowCubit flow = MessageFlowCubit();
+      final _ReadyableSessionCubit session = _ReadyableSessionCubit(
+        railCubit: rail,
+        messageFlowCubit: flow,
+      );
+      final ComposerCubit composer = ComposerCubit(
+        transport: _RecordingTransport(),
+        railCubit: rail,
+      );
+      addTearDown(composer.close);
+      addTearDown(session.close);
+      addTearDown(flow.close);
+      addTearDown(members.close);
+      addTearDown(rail.close);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: GcsTheme.light,
+          home: GCSChat(
+            sessionCubit: session,
+            railCubit: rail,
+            membersCubit: members,
+            messageFlowCubit: flow,
+            composerCubit: composer,
+          ),
+        ),
+      );
+
+      _seedJoinedRooms(rail, <String>['smoke-test']);
+      await tester.pump();
+
+      // The toolbar "Join" entry point persists in every rail state and the
+      // space node carries its per-scope "Members" affordance (04-UI-SPEC rail
+      // entry points).
+      expect(find.bySemanticsLabel('Join via invite link'), findsOneWidget);
+      expect(find.bySemanticsLabel('View members of ops'), findsOneWidget);
+
+      // GCSChat provides the injected MembersCubit to the rail subtree (the
+      // viewer-role gate would otherwise throw on the missing provider).
+      final BuildContext railContext = tester.element(find.byType(RoomRail));
+      expect(railContext.read<MembersCubit>(), same(members));
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
+  testWidgets('mobile: rail lives in a drawer; pane owns the full width', (
     WidgetTester tester,
   ) async {
+    // 390x844 phone viewport. The binding runs kIsWeb false on the default
+    // android platform, so ScaffoldBreakpoints.getPlatform resolves mobile
+    // regardless of width.
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+
     final RailCubit rail = RailCubit();
-    final MembersCubit members = MembersCubit();
     final MessageFlowCubit flow = MessageFlowCubit();
     final _ReadyableSessionCubit session = _ReadyableSessionCubit(
       railCubit: rail,
@@ -666,7 +755,6 @@ void main() {
     addTearDown(composer.close);
     addTearDown(session.close);
     addTearDown(flow.close);
-    addTearDown(members.close);
     addTearDown(rail.close);
 
     await tester.pumpWidget(
@@ -675,25 +763,148 @@ void main() {
         home: GCSChat(
           sessionCubit: session,
           railCubit: rail,
-          membersCubit: members,
           messageFlowCubit: flow,
           composerCubit: composer,
         ),
       ),
     );
+    _seedJoinedRooms(rail, <String>['smoke-test', 'smoke-test-2']);
+    await tester.pump();
 
+    // Phone width lays out with no overflow: the pane spans the full width
+    // and the rail is not mounted until the drawer opens.
+    expect(tester.takeException(), isNull);
+    expect(find.byType(AppBar), findsOneWidget);
+    expect(find.byType(RoomRail), findsNothing);
+    expect(find.byType(ChatMessageFlow), findsOneWidget);
+    expect(tester.getSize(find.byType(ChatMessageFlow)).width, 390);
+
+    // The menu button opens the drawer and mounts the rail.
+    await tester.tap(find.byIcon(Icons.menu));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byType(RoomRail), findsOneWidget);
+    expect(find.text('smoke-test-2'), findsOneWidget);
+
+    // Picking a joined room activates it (rail + composer) and closes the
+    // drawer (unmounting the rail once the close animation settles).
+    await tester.tap(find.text('smoke-test-2'));
+    await _pumpUntil(tester, () => composer.state.activeRoom != null);
+    expect(rail.state.activeRoom, 'gcs/chat/smoke-test-2');
+    expect(composer.state.activeRoom, 'gcs/chat/smoke-test-2');
+    await _pumpUntil(tester, () => find.byType(RoomRail).evaluate().isEmpty);
+    expect(find.byType(RoomRail), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('mobile: drawer closes via the scrim and system back', (
+    WidgetTester tester,
+  ) async {
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+
+    final RailCubit rail = RailCubit();
+    final MessageFlowCubit flow = MessageFlowCubit();
+    final _ReadyableSessionCubit session = _ReadyableSessionCubit(
+      railCubit: rail,
+      messageFlowCubit: flow,
+    );
+    final ComposerCubit composer = ComposerCubit(
+      transport: _RecordingTransport(),
+      railCubit: rail,
+    );
+    addTearDown(composer.close);
+    addTearDown(session.close);
+    addTearDown(flow.close);
+    addTearDown(rail.close);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: GcsTheme.light,
+        home: GCSChat(
+          sessionCubit: session,
+          railCubit: rail,
+          messageFlowCubit: flow,
+          composerCubit: composer,
+        ),
+      ),
+    );
     _seedJoinedRooms(rail, <String>['smoke-test']);
     await tester.pump();
 
-    // The toolbar "Join" entry point persists in every rail state and the
-    // space node carries its per-scope "Members" affordance (04-UI-SPEC rail
-    // entry points).
-    expect(find.bySemanticsLabel('Join via invite link'), findsOneWidget);
-    expect(find.bySemanticsLabel('View members of ops'), findsOneWidget);
+    // Open, then close by tapping the scrim right of the 280px drawer.
+    await tester.tap(find.byIcon(Icons.menu));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byType(RoomRail), findsOneWidget);
+    await tester.tapAt(const Offset(340, 100));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byType(RoomRail), findsNothing);
 
-    // GCSChat provides the injected MembersCubit to the rail subtree (the
-    // viewer-role gate would otherwise throw on the missing provider).
-    final BuildContext railContext = tester.element(find.byType(RoomRail));
-    expect(railContext.read<MembersCubit>(), same(members));
+    // Open again; system back closes it too (the drawer registers local
+    // history on the route).
+    await tester.tap(find.byIcon(Icons.menu));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byType(RoomRail), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byType(RoomRail), findsNothing);
   });
+
+  testWidgets(
+    'desktop: permanent rail beside the pane, no mobile chrome',
+    (WidgetTester tester) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(1280, 800);
+      addTearDown(tester.view.reset);
+
+      final RailCubit rail = RailCubit();
+      final MessageFlowCubit flow = MessageFlowCubit();
+      final _ReadyableSessionCubit session = _ReadyableSessionCubit(
+        railCubit: rail,
+        messageFlowCubit: flow,
+      );
+      final ComposerCubit composer = ComposerCubit(
+        transport: _RecordingTransport(),
+        railCubit: rail,
+      );
+      addTearDown(composer.close);
+      addTearDown(session.close);
+      addTearDown(flow.close);
+      addTearDown(rail.close);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: GcsTheme.light,
+          home: GCSChat(
+            sessionCubit: session,
+            railCubit: rail,
+            messageFlowCubit: flow,
+            composerCubit: composer,
+          ),
+        ),
+      );
+      _seedJoinedRooms(rail, <String>['smoke-test']);
+      await tester.pump();
+
+      expect(tester.takeException(), isNull);
+      // No mobile chrome: no app bar, no menu button, no drawer slot.
+      expect(find.byType(AppBar), findsNothing);
+      expect(find.byIcon(Icons.menu), findsNothing);
+      expect(tester.widget<Scaffold>(find.byType(Scaffold)).drawer, isNull);
+      // The permanent rail sits in the Row at its contract width, and the
+      // pane takes what remains (1280 - 280 rail - 1 divider).
+      expect(find.byType(RoomRail), findsOneWidget);
+      expect(tester.getSize(find.byType(RoomRail)).width, RoomRail.kWidth);
+      expect(
+        tester.getSize(find.byType(ChatMessageFlow)).width,
+        1280 - RoomRail.kWidth - 1,
+      );
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
 }

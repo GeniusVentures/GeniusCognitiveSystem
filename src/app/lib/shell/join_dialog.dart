@@ -28,6 +28,7 @@ import 'package:frontend_scaffold/theme/scaffold_theme.dart';
 
 import '../cubits/session_cubit.dart';
 import '../generated/proto/gcs_chat.pb.dart';
+import 'dispose_on_unmount.dart';
 import 'space_room_dialog.dart' show kConfirmButtonHeight, kPublishFailedMessage;
 
 // ---------------------------------------------------------------------------
@@ -74,9 +75,13 @@ class JoinDialog {
     return ResponsiveDrawer.show<void>(
       context: context,
       title: kJoinDialogTitle,
-      children: <Widget>[_JoinFields(form: form)],
+      children: <Widget>[
+        DisposeOnUnmount(
+          onDispose: form.dispose,
+          child: _JoinFields(form: form),
+        ),
+      ],
       footer: _JoinFooter(form: form),
-      onClose: form.dispose,
     );
   }
 }
@@ -159,7 +164,7 @@ class _JoinForm extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Releases the paste controller; runs from the drawer's close callback.
+  /// Releases the paste controller; runs when the drawer content unmounts.
   @override
   void dispose() {
     controller.removeListener(_handleChanged);

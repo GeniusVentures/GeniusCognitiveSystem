@@ -104,4 +104,30 @@ void main() {
     expect(transport.commands.single.redeem.inviteUrl, link);
     expect(find.byType(BottomDrawer), findsNothing);
   });
+
+  testWidgets('Cancel closes the dialog without a framework error', (
+    WidgetTester tester,
+  ) async {
+    final _RecordingTransport transport = _RecordingTransport();
+    await _openJoinDialog(tester, transport: transport);
+
+    await tester.tap(find.widgetWithText(ScaffoldPressable, 'Cancel'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+
+    expect(tester.takeException(), isNull);
+    expect(find.byType(BottomDrawer), findsNothing);
+    expect(transport.commands, isEmpty);
+  });
+
+  testWidgets('drawer close icon stays legible on the light panel', (
+    WidgetTester tester,
+  ) async {
+    await _openJoinDialog(tester, transport: _RecordingTransport());
+
+    final Icon close = tester.widget<Icon>(find.byIcon(Icons.close));
+
+    expect(close.color, isNotNull);
+    expect(close.color!.computeLuminance(), lessThan(0.5));
+  });
 }
