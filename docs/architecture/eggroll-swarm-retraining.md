@@ -351,6 +351,30 @@ Aggregation should be hierarchical when the swarm is large:
 * beehive aggregator -> broader promotion or merge layer
 
 This preserves locality while allowing wider adoption of successful specialist updates.
+### **19.12.1 Research proposal for TURF and EGGROLL fitness**
+
+[Issue #39](https://github.com/GeniusVentures/GeniusCognitiveSystem/issues/39) tests whether an expert earns a resident slot by solving tasks its peers miss. Apply [TURF](https://github.com/aigorahub/turfLP) offline during distillation and provisioning. Its basic objective counts each covered task once. GCS adds workload weights, device budgets and minimum redundancy for critical tasks.
+
+On a fixed development shard, let `p[i,e]` equal 1 when expert `e` independently passes task `i` under the declared verifier and budget, and 0 on failure. Resolve missing runs before comparison. Freeze nonnegative task weights `w[i]` that sum to one. For resident set `S`, define
+
+```text
+C(S) = sum_i w[i] * max_{e in S} p[i,e]
+C(empty) = 0
+gain(e | P) = C(P union {e}) - C(P)
+```
+
+Select the feasible set of one to three experts with the highest coverage. Break ties by measured execution cost. Compare against the strongest individual scores and greedy selection. Enumerate small pools to check the optimizer. Count shared SGFP4 weights once only when measured sharing supports it. Charge each [permutation](https://github.com/GeniusVentures/GeniusCognitiveSystem/issues/37) for its state, switching time and temporary buffers.
+
+For an EGGROLL perturbation `e` competing with incumbent `b`, freeze the other residents `P`. Compare both on identical tasks and seeds. Test this change in fitness against the existing reward alone.
+
+```text
+delta_fitness = F_base(e) - F_base(b)
+              + lambda * (gain(e | P) - gain(b | P))
+```
+
+Keep the base reward on a fixed scale and tune the nonnegative coefficient on development data only. Zero recovers the baseline. For example, if a candidate adds five equally weighted tasks but drops three unique incumbent successes out of 100 tasks, the coverage term adds `0.02 * lambda`. A critical regression can still veto the change.
+
+Bind the peer set, shard, verifier, weight and reward versions to the evaluation. Workers can score against a local peer pass mask and return signed aggregate gains and losses. Keep task content local. Recompute gains after any peer change. Preserve existing promotion gates and test actual routed success under the [benchmark protocol](PERFORMANCE-BENCHMARKS.md).
 
 ---
 

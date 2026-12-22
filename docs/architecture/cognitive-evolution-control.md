@@ -211,6 +211,14 @@ broader promotion
 
 The target subsystem defines its own metrics and artifact format. GAML governs memory writes, VTG governs transition confidence and replication, EGGROLL governs trained artifacts, and routing or arbitration modules govern their policy artifacts.
 
+## Research on recurring execution paths
+
+[Research #41](https://github.com/GeniusVentures/GeniusCognitiveSystem/issues/41) tests whether the Executive Controller can reuse a verified routing decision for a recurring task. For example, a request for last quarter's revenue could select an approved GQHSM operation directly. Resolve the reporting period on each request and compute the result from current authorized records.
+
+Use qualified events to propose a versioned route. Bind it to the tenant, intent, metric definition, policy, model and tool schema. Replay unseen cases and compare with the full route in shadow mode without repeating side effects. Measure false activations, verified success and cost under the [adaptive reasoning benchmark](https://github.com/GeniusVentures/GeniusCognitiveSystem/issues/40). Require existing approval, canary and rollback checks before activation.
+
+Recheck authorization and verification on every call. Deny unauthorized access. For ambiguous intent or a version mismatch, skip the shortcut and use the normal controller. Revoke the route on a policy violation or when error or drift limits set before the trial are exceeded. Record the reason and test rollback.
+
 ## Runtime and Repository Ownership
 
 - **GeniusCognitiveSystem** defines Qualified Cognitive Event, replay, promotion, and public observability contracts.
