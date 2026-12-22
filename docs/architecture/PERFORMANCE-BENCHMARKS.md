@@ -20,6 +20,16 @@
 
 Collect comparable local/private and network runs for a **single model** and the **smallest effective specialist set**, then compare against an ordinary non-routed baseline using the same task set. Include at least one commodity laptop/desktop CPU, one consumer GPU, one relevant mobile device if supported, and a heterogeneous multi-node configuration. State **unsupported** rather than assuming deployment on iPhone 7 or every console.
 
+### Resident coverage and reasoning budgets
+
+[Research #39](https://github.com/GeniusVentures/GeniusCognitiveSystem/issues/39) compares the [TURF selection and EGGROLL reward](eggroll-swarm-retraining.md) with individual ranking and greedy coverage. Split task sources into training, selection and untouched evaluation sets. Freeze the resident set and router before the final replay. Compare selection methods with the same router and compare rewards with matched seeds and evaluation budgets.
+
+For each heterogeneous device, enforce 500 MFLOPs and 1 GB total. Plan for one to three 200–300 MB ELMs and about 100 MB for inference and KV caching. Include runtime overhead and peak scratch space. Adjust allocations only for measured gains within both limits.
+
+Report the share of tasks at least one resident solves and the share the router actually solves. For single-expert routes, count cases where another resident could have corrected a miss. Score joint execution separately because several experts together may solve cases each fails alone.
+
+[Research #40](https://github.com/GeniusVentures/GeniusCognitiveSystem/issues/40) compares eligible GQHSM operations, one local expert, extra reasoning, two or three experts and permitted remote escalation on matched cases. Preserve mandatory verification. Set quality floors and regression margins by domain in advance. Report verified success, critical errors, abstentions, p95 latency, compute, peak memory and network traffic by device class, with paired confidence intervals for changes in success. Choose the cheapest qualifying route only when measurements support the saving.
+
 ## Reproducible result record
 
 ```yaml
