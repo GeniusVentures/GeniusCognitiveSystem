@@ -3,9 +3,9 @@ gsd_state_version: 1.0
 milestone: v1.0.1
 milestone_name: Coupling Remediation
 status: executing
-stopped_at: "04.1 close-out Tasks 0-4 executed (head 48cc112): CR-01 verified green; CR-02 immediate-deletion + approval-completed verified green; D-37 codec goldens green; D-39 fence green (14/15 on the OSX lane). LEAVE case BLOCKED on D-CRDT-01 (04.1-05-SUMMARY.md): an authority-preserving CRDT write issued from a cold-restarted node never becomes visible — Leave() succeeds, the record never changes; SuperGenius CrdtSet's own winner rule says it should store, so the drop is in the post-restart delta-apply path outside GCS's blast radius. Escalated to the owner 2026-12-12 for a ruling: SuperGenius CRDT fix (separate submodule, per the storage-divergence ruling) vs a GCS-side accommodation. Task 5 (final-head 3-lane gate, code review, draft PR) waits on the leave case per the ruling's all-three-cases requirement"
-last_updated: "2026-12-12T04:55:00.000Z"
-last_activity: 2026-12-12 -- 04.1-05 Tasks 0-4 landed; leave case blocked on D-CRDT-01 (cross-layer CRDT cold-restart write drop), escalated to owner
+stopped_at: "D-CRDT-01 root-caused and corrected in SuperGenius (owner ruling option 1, 2026-12-23; record in 04.1-05-SUMMARY.md). Root cause: CrdtHeads::PrimeCache parsed the persisted head key at the FIRST '/', so every head of a slash-delimited topic (all GCS topics) was dropped on reopen; the reopened store then handed the next write priority 1 and it lost the winner comparison against the persisted value while Put still reported success. Fix = find -> rfind on SuperGenius branch fix/dcrdt01-restart-write-priority (28c9971ef), native regression RED->GREEN, crdt_test 65/65, globaldb_integration_test 32/32. Cross-repo validation locally: GCS C++ ctest 14/14 against a build of the corrected branch; A/B at the exact binary revision (f29102810) confirms single-file causality. GCS head e5f3ae7 (+ this record). NEXT: the SuperGenius change must reach the approved dependency flow (owner merge), then Task 5 — fresh Release verification on OSX / Linux x86_64 / Windows incl. Dart native-port, independent code review, draft PR against develop. The 2026-12-12 'post-restart delta-apply' mechanism recorded earlier was wrong and is superseded"
+last_updated: "2026-12-23T20:30:00.000Z"
+last_activity: 2026-12-23 -- D-CRDT-01 root-caused and corrected in SuperGenius; validated cross-repo locally; Task 5 gated on dependency flow
 progress:
   total_phases: 11
   completed_phases: 4
@@ -25,9 +25,9 @@ See: .planning/workstreams/app/PROJECT.md (updated 2026-09-22)
 
 ## Current Position
 
-Phase: 04.1 (room-session-service) — VERIFYING (owner-ruled close-out pending)
+Phase: 04.1 (room-session-service) — VERIFYING (owner-ruled close-out; Task 5 gated)
 Plan: 5 of 5 (04.1-05 close-out)
-Status: Codex review recorded 2026-12-10 (CHANGES-REQUIRED, findings reconciled); execution scope = 04.1-05-PLAN.md; CI baseline run 48860238199 in flight on the unmodified audited adapter @ 26077d0; gate opens when Task 0 records baseline evidence, then CR-01/CR-02/D-37/D-39 land as four reviewable commits with the full matrix on the PR head
+Status: D-CRDT-01 resolved at its source (2026-12-23): SuperGenius CrdtHeads::PrimeCache dropped the heads of slash-delimited topics on reopen; corrected on SuperGenius branch fix/dcrdt01-restart-write-priority (28c9971ef) with a native RED->GREEN regression. Validated cross-repo locally — GCS C++ ctest 14/14 against a build of the corrected branch. Tasks 1-4 remain landed (CR-01, CR-02 incl. the leave case, D-37 codec, D-39 fence). Task 5 waits until the corrected dependency is available through the approved flow (SuperGenius merge), then fresh Release verification on OSX / Linux x86_64 / Windows, the independent code review and the draft PR against develop
 Last activity: 2026-11-30 - Executed plan 04.1-04 (FFI handoff to RoomSession)
 
 ## Performance Metrics
