@@ -171,14 +171,17 @@ gcs_test(test_gcs_membership_multinode test_gcs_membership_multinode.cpp "gcs_co
 # FFI ABI smoke (01-04 Task 3): config-bytes gcs_init failure classes, arg
 # validation, shutdown-null. Also links gcs_proto so the test can serialize a
 # gcs::chat::GcsConfig via gcs_chat.pb.h (D-29 codec-tagged init bytes).
-gcs_test(test_gcs_ffi        test_gcs_ffi.cpp        "gcs_ffi;gcs_proto" OWN_MAIN)
+gcs_test(test_gcs_ffi        test_gcs_ffi.cpp        "gcs_ffi;gcs_proto;fmt::fmt" OWN_MAIN)
 # 04.1-05 Task 2 (CR-02): the adapter regressions wire-seed real-signed member
 # records through the adapter session, so the test TU includes
 # account/GeniusSigner.hpp from the GeniusSDK source tree (the same path
-# gcs_storage consumes). The C++ symbols themselves come from the gcs_ffi
-# dylib's exports — no additional libraries are linked (linking gcs_core here
-# would embed a second SuperGenius static chain and trip the MNN duplicate
-# registry on ELF Debug lanes).
+# gcs_storage consumes). Those C++ symbols come from the gcs_ffi dylib's
+# exports — gcs_core is NOT linked here (it would embed a second SuperGenius
+# static chain and trip the MNN duplicate registry on ELF Debug lanes).
+# fmt::fmt is the one leaf library linked: the TU instantiates fmt through
+# the lib headers with spdlog in header-only mode (this target links no
+# spdlog target), and its x86_64 Debug slice references fmt symbols the
+# dylib does not export.
 # The CR-02 adapter regressions include lib headers (CoreSession seeding,
 # EntityStore/Membership construction, the shared member-payload builder),
 # whose vendored common/ headers and the CoreSession chain need the same
