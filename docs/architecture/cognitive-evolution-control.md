@@ -201,6 +201,27 @@ Replay uses the public GCS request and event contracts. It may execute locally, 
 
 The experiment tests how to select questions from a shared student-generated pool. Testing whether question generation itself helps requires another control. Record the acquisition rule, seed, candidate IDs and rejection reasons in the replay record. [EGGROLL](eggroll-swarm-retraining.md) retains ownership of trained artifacts. Existing promotion checks still apply.
 
+### Embedding-guided distillation and TURF optimization
+
+**Proposed offline experiment.** Reuse embeddings to choose which student questions receive teacher answers. Keep response-based distillation identical across runs. This isolates the effect of selecting examples. Directly training a student to match embedding vectors would require paired inputs, an alignment objective and a separate control.
+
+1. **Reuse approved vectors.** Match each source ID and content hash to the encoder revision, preprocessing, input template, pooling, dimension and normalization. Equal dimensions alone do not establish compatibility. Preserve the source's permission and retention rules. Exclude audit, retention and calibration families before indexing. Recompute only authorized misses with the pinned encoder.
+2. **Find distinct gaps.** Keep text deduplication and use normalized cosine similarity to flag paraphrases. For each verified discovery error, define a gap ID and a checkable criterion. Embeddings suggest links between questions and gaps. A rubric or reviewer must confirm each link. Preserve close pairs when a changed condition reverses the answer.
+3. **Rank questions.** For the embedding arm, replace only the curiosity rule's novelty factor with one minus the largest cosine similarity to a frozen training reference, clipped to the interval from zero to one. Use one for an empty reference set. Keep the remaining factors and random exploration policy fixed.
+4. **Select a complementary batch.** Apply [TURF](https://github.com/aigorahub/turfLP) (Total Unduplicated Reach and Frequency) to the verified question-by-gap matrix. Freeze workload weights before labeling, using equal weights by default. A question can address several gaps.
+
+For each gap, count how many selected questions address it. Include the shared exploration questions in these counts.
+
+| Selection priority | Objective |
+| --- | --- |
+| First | Maximize the sum of weights of gaps covered at least once. |
+| Second | Among tied batches, maximize the weight of gaps covered at least twice. A third occurrence earns no extra frequency credit. |
+| Third | Prefer higher total embedding-guided ranking scores, then break ties by stable question ID. |
+
+Enforce batch size, source-family limits, token budget and estimated teacher cost together. Use a positive cost floor. Record the solver, time limit, best feasible objective and bound. Verify small cases by exhaustive enumeration. Label approximations and infeasible runs explicitly.
+
+Freeze selections and ordered reserves before requesting answers. Cache shared responses once. Recompute reach after rejecting or replacing examples. Preserve the manifest for [EGGROLL replay](eggroll-swarm-retraining.md) and use the [matched comparison](PERFORMANCE-BENCHMARKS.md#embedding-guided-distillation-and-turf-benchmark) to test whether broader coverage improves learning.
+
 ### Promotion Contract
 
 Adaptive artifacts should use a shared promotion shape:

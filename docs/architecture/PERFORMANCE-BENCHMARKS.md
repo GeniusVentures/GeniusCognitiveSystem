@@ -65,6 +65,22 @@ Score the unchanged parent and both independently reloaded SGFP4 candidates on 3
 
 Recommend a larger repeat only if the active candidate beats both comparisons on target cases, retains at least the parent's retention score and passes quality, cost and device checks. Treat ties and reduced samples as inconclusive. Preserve negative results. The [EGGROLL evaluation](eggroll-swarm-retraining.md) governs any later fitness experiment.
 
+## Embedding-guided distillation and TURF benchmark
+
+**Proposed comparison.** Run one technical QA round from a shared, accepted trainable parent. Freeze at least 64 eligible student questions and a separate training reference index. Keep source families disjoint from calibration and final tests. Use [the same selection constraints](cognitive-evolution-control.md#embedding-guided-distillation-and-turf-optimization) in all three groups. Include four common random exploration questions in each batch of 16 and allow at most four questions per source family.
+
+| Group | Select the other 12 questions | What the comparison tests |
+| --- | --- | --- |
+| A | Original curiosity ranking | Baseline on the fresh pool |
+| B | Curiosity ranking with embedding novelty | B against A isolates the novelty signal |
+| C | TURF optimization over verified gaps | C against B tests complementary batch selection |
+
+Freeze teacher allocation, cost ceilings, token limits, accepted example counts, trainer, steps, seeds, historical replay and SGFP4 settings. Use independent copies of the parent. Record question overlap, reference index hit rate, rejected examples, reach and repeat coverage before and after verification. Confirm that a cache-only replay makes no teacher calls.
+
+Score the unchanged parent and all three independently reloaded candidates on **32 fresh target cases and 32 separate retention cases**. Report paired wins, losses and ties for each comparison. Compute net learning as target cases gained minus previously correct cases lost relative to the parent. Divide that gain separately by logical teacher dollars and training hours. Mark zero denominators unavailable. Charge shared answers at the same reference rate per group and report actual shared spend once. Include indexing, selection, validation and export in end-to-end time.
+
+Recommend a larger TURF trial only if C beats the parent, A and B on target count, preserves parent retention, improves at least one efficiency measure over B without reducing the other, and passes budget and quality checks. Report a B-only win separately. Treat ties, shortfalls and missing measurements as inconclusive. Report native device fit separately from reference decoding. These pilot criteria establish no measured savings or automatic promotion.
+
 ## Evidence status
 
 - [NEO-SWARM C++ inference and router tests](https://github.com/GeniusVentures/GNUS-NEO-SWARM/tree/43712056734fc41bccc74fe3f9cd7db8767cb32e/test) are **code evidence**, not verified published measurements.

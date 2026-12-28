@@ -222,6 +222,16 @@ This storage model also allows multiple expert views to reference the same canon
 
 Use development data for fitness search. After selection, freeze the candidate, recalibrate on independent examples and audit on untouched cases. Keep each expert's model, routing policy and calibration together through canary release and rollback. The [benchmark protocol](PERFORMANCE-BENCHMARKS.md) defines the comparison. A successful offline trial alone cannot promote a model.
 
+### **19.6.3 Evaluating embedding-guided distillation and TURF**
+
+Use the [selection manifest](cognitive-evolution-control.md#embedding-guided-distillation-and-turf-optimization) to reproduce why an example entered training. Keep it with the parent checkpoint, replay subset, teacher provenance, training seed, encoder revision and SGFP4 profile. Record the selected batch and the examples that survived verification. Count repeated examples once when estimating distinct gaps addressed.
+
+The acquisition score measures what the batch was intended to teach. Test what the student learned on fresh cases after independent SGFP4 reload. In the first comparison, hold EGGROLL fitness fixed so that changes in the reward cannot explain changes in task scores. Preserve the accepted parent and previous calibration for rollback.
+
+A separate **TURF fitness experiment** can measure whether a candidate solves tasks its peers miss. Freeze the other residents, task weights, verifier and seeds. For each candidate, sum the weights of tasks it solves that no fixed peer solves. Subtract the incumbent's corresponding contribution. Report both gained and lost tasks. For instance, five new successes and three lost unique successes over 100 equally weighted tasks yield a net gain of two percentage points.
+
+Compare the existing reward with and without a scaled contribution from that gain. Choose the scale on development data and recompute contributions when peers change. Retention, critical failures, device limits and existing promotion checks still govern acceptance. Neither embedding distance nor the predicted reach of training questions establishes a fitness improvement.
+
 ---
 
 ## **19.7 GNUS Processing Room Mapping**
