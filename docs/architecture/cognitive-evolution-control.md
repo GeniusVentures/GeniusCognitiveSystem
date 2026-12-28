@@ -189,6 +189,18 @@ A replayable event should identify:
 
 Replay uses the public GCS request and event contracts. It may execute locally, through SGProcessingManager workloads, or through SuperGenius distributed execution under the existing runtime ownership rules and the event's effective governance.
 
+### Curiosity-driven active distillation
+
+**Proposed offline experiment.** A student expert can identify a knowledge gap, propose a question and ask a stronger teacher for a demonstration. For example, a technical support expert that confuses a timeout with a refused connection can vary whether the remote service replies. The proposed question and teacher answer are synthetic data. Keep the evidence used to check them alongside the example.
+
+1. **Find gaps.** Probe a frozen student with public or synthetic discovery cases. Capture verified failures, disagreement and uncertainty. Preserve confident mistakes. Use [conformal prediction](model-and-router.md) only for bounded choices with a matching calibration record. If the record is missing, rely on verified gaps.
+2. **Generate questions.** Vary one relevant condition at a time. Record the source family and a checkable criterion. Remove duplicates, private material, ambiguous prompts and overlaps with protected evaluation data.
+3. **Select a batch.** Rank eligible questions by evidence of error, novelty, domain relevance and estimated learnability per unit of teacher cost. Reserve a quarter of the batch for random exploration. Freeze both the ranked and uniform comparison lists before seeing teacher answers.
+4. **Verify answers.** Use GLM-5.4 and DeepSeek V4 Pro under the same allocation policy and budget in both groups. Check answers against references or isolated tests. Quarantine unresolved disagreements. Cache accepted examples with model revision, prompt, settings, review outcome and cost. Never send private workload traces to a remote teacher.
+5. **Train and compare.** Start both candidates from the same accepted parent using the same configured Python trainer and historical replay. Export each to SGFP4 and score independent reloads. Keep final audit errors out of future question selection.
+
+The experiment tests how to select questions from a shared student-generated pool. Testing whether question generation itself helps requires another control. Record the acquisition rule, seed, candidate IDs and rejection reasons in the replay record. [EGGROLL](eggroll-swarm-retraining.md) retains ownership of trained artifacts. Existing promotion checks still apply.
+
 ### Promotion Contract
 
 Adaptive artifacts should use a shared promotion shape:

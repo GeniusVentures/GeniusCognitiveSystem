@@ -244,3 +244,19 @@ The roadmap includes upgrading the router to a more sophisticated model-based sy
 * **Cognitive planner:** a planner-level expert capable of decomposing tasks into multi-step workflows involving reasoning, retrieval, tools, verification, arbitration, and private expert selection.
 
 * **Execution Awareness:** Future routing should incorporate latency budget, policy constraints, privacy mode, prior expert success, disagreement risk, calibrated uncertainty, escalation thresholds, and tenant boundary requirements.
+
+### 6.3.1 Conformal prediction for expert routing
+
+**Proposed experiment.** When an Expert Judgment Model (EJM) scores a fixed list of possible primary experts, the router can return a set of plausible routes. For example, a payment reversal request might mean either a refund or a void. If the distinction changes the action, ask which one the user intends. Consulting both experts cannot establish intent.
+
+Freeze the scorer, label definitions and routing policy. On an independent calibration split of `n` verified cases, score each correct label as `1 - p(label)`. Choose a target error rate `alpha` before calibration. Sort the scores and take the one-based rank `ceil((n + 1) * (1 - alpha))`. If that rank exceeds `n`, return the full set and flag insufficient data. Otherwise include every label whose score is at or below that threshold, including ties.
+
+| Candidate set | Router response |
+| --- | --- |
+| One | Propose that expert and retain all required checks. |
+| Two or three | Consult eligible experts within budget when their evidence can resolve the question. Ask for clarification when intent is missing. |
+| Empty or beyond budget | Seek evidence, decompose the task or abstain. Record the original set before applying limits. |
+
+With exchangeable calibration and future cases, [split conformal prediction](https://arxiv.org/abs/2107.07511) targets the fraction of cases in which the set contains the correct label. A 95% target gives no individual answer a 95% correctness guarantee. Filtering or truncating a set can reduce coverage. Score the final route separately. Tasks requiring multiple experts need a separate definition of success.
+
+Bind the threshold to the exact deployed model, tokenizer, SGFP4 profile, candidate list, scoring rule, population and calibration split. On a mismatch or evidence of drift, use the existing fallback until recalibration. Authorization, privacy and execution checks remain deterministic. For [curiosity-driven active distillation](cognitive-evolution-control.md), a large set can flag a question for review. A verified error remains useful even when the set contains only one label.

@@ -212,6 +212,16 @@ An EGGROLL EJM `task_shard_ref` resolves to a small manifest joining the selecte
 
 This storage model also allows multiple expert views to reference the same canonical decision records without sharing promotion state. Code, Math, Grounding, Router, Verifier, or other experts retain independent calibration, benchmark, canary, rollback, quantization, and promotion histories.
 
+### **19.6.2 Retaining learned behavior during active distillation**
+
+**Proposed evaluation.** [Curiosity-driven active distillation](cognitive-evolution-control.md) supplies verified examples. EGGROLL evaluates whether an update improves the specialist without losing earlier skills. Keep acquisition priority separate from fitness. A specialist that asks more questions or produces wider prediction sets earns no reward for doing so.
+
+* **Preserve the incumbent.** Branch from the accepted trainable checkpoint. Record the base, ordered deltas, merge state, adapter, head, tokenizer and SGFP4 versions. Preserve the seeds, perturbation settings, algorithm revision, task shards and fitness history needed to replay accepted updates. Apply each learned change once.
+* **Refresh selectively.** Mix verified new examples with approved historical replay. When a tokenizer, base or tensor layout changes incompatibly, recompile the semantic decision records for a new lineage and test retained behavior before promotion. Keep the old lineage available for rollback.
+* **Measure the deployed candidate.** Compare fresh-task and retention scores after SGFP4 reload against the incumbent and an equal-budget random control. Apply quality, device and policy gates first. For bounded judgments, use conformal prediction to compare set size and expert calls only at matched coverage. Track abstentions and missed routes so a smaller set cannot hide failures.
+
+Use development data for fitness search. After selection, freeze the candidate, recalibrate on independent examples and audit on untouched cases. Keep each expert's model, routing policy and calibration together through canary release and rollback. The [benchmark protocol](PERFORMANCE-BENCHMARKS.md) defines the comparison. A successful offline trial alone cannot promote a model.
+
 ---
 
 ## **19.7 GNUS Processing Room Mapping**

@@ -41,6 +41,30 @@ end_to_end_cost_usd: NOT_MEASURED
 raw_logs_and_reproduction_command: REQUIRED
 ```
 
+## Conformal prediction and curiosity-driven active distillation
+
+**Proposed protocol.** These are pilot settings. No measured benefit is claimed.
+
+### Routing coverage and cost
+
+Freeze the [router](model-and-router.md) and choose the target coverage before calibration. Keep calibration, development and audit examples separate by source family. Compare single-expert routing, fixed fan-out and conformal routing on the same requests. Record raw counts and uncertainty intervals for each supported task group.
+
+| Measure | Report |
+| --- | --- |
+| Set coverage | Fraction of all labeled requests whose original set includes the verified primary expert. Count empty sets as misses. |
+| Effective routing | Fraction that actually reached the verified expert after policy and budget limits. Report abstentions, clarifications and incorrect singleton decisions separately. |
+| Work per request | Mean and tail set size, actual expert calls, latency, peak memory and compute at matched coverage and task quality. |
+
+At a 95% target, 16 calibration cases require rank 17, so the conservative set contains every label. A small smoke test cannot establish useful routing efficiency. Report the calibration sample count, label vocabulary, threshold, model version and evidence of distribution drift.
+
+### Matched technical QA trial
+
+Follow the [active distillation procedure](cognitive-evolution-control.md). Freeze a pool of at least 64 eligible questions. Compare 12 ranked plus 4 exploratory selections with 16 uniform selections from the same pool. Record overlap. Use the same teacher mix, spend ceiling, example count, token budget, training steps and historical replay. Report both logical cost per group and actual spend after cache reuse.
+
+Score the unchanged parent and both independently reloaded SGFP4 candidates on 32 new target cases and 32 separate retention cases. Publish raw scores, paired wins, losses and ties, rejected examples, teacher calls, tokens, cost, training time and package hashes. Verify an offline replay with teacher access disabled. Report native device results separately from reference decoding.
+
+Recommend a larger repeat only if the active candidate beats both comparisons on target cases, retains at least the parent's retention score and passes quality, cost and device checks. Treat ties and reduced samples as inconclusive. Preserve negative results. The [EGGROLL evaluation](eggroll-swarm-retraining.md) governs any later fitness experiment.
+
 ## Evidence status
 
 - [NEO-SWARM C++ inference and router tests](https://github.com/GeniusVentures/GNUS-NEO-SWARM/tree/43712056734fc41bccc74fe3f9cd7db8767cb32e/test) are **code evidence**, not verified published measurements.
