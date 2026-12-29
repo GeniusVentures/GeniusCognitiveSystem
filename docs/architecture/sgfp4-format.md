@@ -252,6 +252,14 @@ Decode semantics in this chapter are **normative**: two independent implementati
 
 ---
 
+### 22.10.1 Measuring compression after distillation
+
+[Research #43](https://github.com/GeniusVentures/GeniusCognitiveSystem/issues/43) tests whether [compression-aware distillation](cognitive-evolution-control.md#compression-aware-distillation) can bring an entire deployed ELM below two bits per weight. The T158 payload rate alone cannot establish that result. This experiment leaves the wire format and conformance rules unchanged.
+
+Compute `effective_bpw = 8 × required_weight_artifact_bytes / unique_logical_weights`. Count codes, scales, biases, trees, indexes, headers, alignment, high-precision exceptions and required adapters or deltas. Count tied weights once and exclude padding from the denominator. Report standalone cost and incremental resident bytes separately when experts share a base. For example, 95 MB of codes plus 10 MB of overhead for 400 million weights costs 2.10 bits per weight.
+
+Record the leaf-mode histogram, error by tensor, artifact hash and decoder profile. Compare packed execution with reference decode under the declared conformance class. Measure peak live memory including scratch, bytes read and operations on each backend. A smaller file can still require more work to decode.
+
 ## 22.11 Cross-Referencing
 
 - **Semantic Core quantization** is described in [03 Model and Router §5.1.2](./model-and-router.md).

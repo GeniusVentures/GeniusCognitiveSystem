@@ -222,6 +222,14 @@ Enforce batch size, source-family limits, token budget and estimated teacher cos
 
 Freeze selections and ordered reserves before requesting answers. Cache shared responses once. Recompute reach after rejecting or replacing examples. Preserve the manifest for [EGGROLL replay](eggroll-swarm-retraining.md) and use the [matched comparison](PERFORMANCE-BENCHMARKS.md#embedding-guided-distillation-and-turf-benchmark) to test whether broader coverage improves learning.
 
+### Compression-aware distillation
+
+[Research #43](https://github.com/GeniusVentures/GeniusCognitiveSystem/issues/43) uses frozen POC-D1 through POC-D3 outputs as comparison points when available. It adds no milestone requirements. Keep the accepted checkpoint, accumulated EGGROLL deltas and rollback manifest intact.
+
+1. Start each arm from the same trainable parent. Freeze the teacher targets, verified examples, acquisition policy, seeds and training budget. Compare post-training SGFP4 export, compression-aware training alone and the same training with [EGGROLL fitness](eggroll-swarm-retraining.md#1964-compression-aware-fitness).
+2. During training, run the student forward pass through simulated SGFP4 packing and decoding. Keep trainable master weights. Combine the existing teacher and task losses with a rate penalty estimated from the selected blocks and their metadata. Sweep the penalty on development data, including zero. Allow sensitive blocks to retain higher precision.
+3. Export with the real encoder, reload independently and measure [whole-artifact cost](sgfp4-format.md#22101-measuring-compression-after-distillation). Compare the same student's outputs before and after export. Recheck previously learned tasks, exact tool arguments and critical domain cases. Recalibrate the frozen candidate before the untouched audit.
+
 ### Promotion Contract
 
 Adaptive artifacts should use a shared promotion shape:
