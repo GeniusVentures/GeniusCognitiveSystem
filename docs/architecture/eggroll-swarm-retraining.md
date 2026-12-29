@@ -232,6 +232,23 @@ A separate **TURF fitness experiment** can measure whether a candidate solves ta
 
 Compare the existing reward with and without a scaled contribution from that gain. Choose the scale on development data and recompute contributions when peers change. Retention, critical failures, device limits and existing promotion checks still govern acceptance. Neither embedding distance nor the predicted reach of training questions establishes a fitness improvement.
 
+### **19.6.4 Compression-aware fitness**
+
+[Research #43](https://github.com/GeniusVentures/GeniusCognitiveSystem/issues/43) evaluates the [reloaded SGFP4 artifact](sgfp4-format.md#22101-measuring-compression-after-distillation) against the accepted incumbent on paired development tasks. Freeze peer selection, TURF terms, perturbation seeds, device class and runtime profile. Preserve the accepted base and ordered deltas.
+
+**Check eligibility first.** Reject decode or replay failures, new critical errors, invalid privileged actions and breaches of predeclared domain retention floors. Enforce the 500 MFLOPs and 1 GB device limits across the resident set of one to three 200–300 MB ELMs. Reserve about 100 MB for inference and KV. Record any redistribution and its measured benefit within the device limits.
+
+**Rank eligible candidates.** Test this development score against task-only selection.
+
+```text
+F = (Q - Q0) - wB*dB - wR*dR - wC*dC - wL*dL - wS*(S - S0)
+dX = (X - X0) / max(X0, epsilon_X)
+```
+
+Subscript 0 denotes the incumbent. Q is weighted verified success after reload, including schema and argument checks. S is the fraction of cases correct before export that fail after reload, measured over the full paired set. B measures effective bits per weight, R bytes read per task, C operations per task and L p95 latency. Use fixed positive floors in the same units and nonnegative weights chosen before the run. Require comparable measurements within each device class. Remeasure missing counters or exclude that comparison.
+
+For example, a 10% reduction in B contributes 0.005 at wB = 0.05. With other costs unchanged, a one percentage point loss in Q still lowers fitness by 0.005. Report the components, domain results, repeated-run uncertainty and quality versus cost frontier alongside the score. Recheck finalists on hardware. Keep calibration and final audit data out of search. Existing promotion and rollback rules apply even to the highest score.
+
 ---
 
 ## **19.7 GNUS Processing Room Mapping**

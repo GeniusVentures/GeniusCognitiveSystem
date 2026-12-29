@@ -59,6 +59,14 @@ An ELM may be implemented as:
 
 ELM remains a precise language-specific term. Non-language judgment or diffusion contracts should not be forced through a `string -> string` ELM abstraction.
 
+#### 5.2.2.1 Shared middle layers and bounded exits
+
+[Research #45](https://github.com/GeniusVentures/GeniusCognitiveSystem/issues/45) extends [reasoning budget research #40](https://github.com/GeniusVentures/GeniusCognitiveSystem/issues/40) with a smaller student trained to reuse a middle block. Test exits after one, two or three passes against fixed depths and a conventional student. Reusing weights saves storage but each pass consumes operations and can require separate KV state.
+
+Admit another pass only when the remaining 500 MFLOPs budget covers it and verification. Count input, output, repeated attention, exit scoring and verification together. Fit each exit on independent calibration data and audit the complete stopping policy on untouched cases. Per-exit calibration alone gives no guarantee after adaptive selection.
+
+Stop on verified success, repeated state, lack of progress or exhausted limits. If unresolved, abstain or request an authorized expert within the remaining task budget. Compare verified success, coverage, selective error, pass counts, memory and p95 latency at matched total cost.
+
 ### 5.2.3 Expert Judgment Models (EJMs)
 
 An **EJM** is an Expert Model specialization for bounded semantic judgments where downstream software needs a typed machine-consumed result rather than generated prose.

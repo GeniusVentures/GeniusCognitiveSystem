@@ -335,6 +335,12 @@ The cache key or eligibility check for bounded judgment SHOULD therefore include
 
 A shared-state cache hit is an execution optimization, never authorization to widen a branch's visible context.
 
+### **17.9.2 Adaptive KV precision and retention**
+
+[Research #44](https://github.com/GeniusVentures/GeniusCognitiveSystem/issues/44) compares uniform precision with block-level changes based on age, verified relevance and recoverability. Protect active instructions, evidence needed for the current decision and unresolved tool state. Evict recoverable blocks only when authorized reconstruction is available. Include the precision policy, block layout and decoder version in cache identity. On mismatch, discard incompatible state and rebuild from authorized inputs. Revocation also invalidates compressed copies.
+
+Within the shared inference allowance of about 100 MB, count scales, indexes, temporary conversions and concurrent buffers. Compare against uniform INT4 and a feasible higher-precision reference at matched prompts. Measure usable context at fixed retrieval and tool accuracy, peak memory, prefill, decode and rebuild costs. Retain the simpler policy unless the adaptive policy improves usable context or latency while passing isolation and quality checks.
+
 ## **17.10 Cache Lifecycle and Invalidation**
 
 A Prefix Cache Manager MUST support:
